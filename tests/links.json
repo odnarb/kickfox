@@ -1,0 +1,9 @@
+{
+  "name": "Roadside Radio",
+  "playlistId": "PPPPPPPPPPPPPPPPPPPPPP",
+  "items": [
+    { "id": "AAAAAAAAAAAAAAAAAAAAAA", "kind": "track", "title": "Early Light", "artist": "Test Quartet", "duration": "3:00" },
+    { "id": "BBBBBBBBBBBBBBBBBBBBBB", "kind": "track", "title": "Sunday Sky", "artist": "Cloud Station", "duration": "3:14" },
+    { "id": "CCCCCCCCCCCCCCCCCCCCCC", "kind": "episode", "title": "Radio Notes", "artist": "Test Host", "duration": "12:00" }
+  ]
+}
