@@ -14,7 +14,7 @@ function readTime(s){
 const db=n=>n>0?20*Math.log10(n):-120
 const dbText=n=>(n>0?'+':'')+n.toFixed(1)+' dB'
 const end=t=>t.start+t.out-t.in, span=t=>t.out-t.in
-const palette=['#61dbc9','#b09cfe','#ffb782','#8eb7ff','#f18eb6','#c3dd7d']
+const palette=['#67dfc0','#b3a0fc','#ffa574','#88b2fa','#f18eb6','#c3dd7d']
 let toastTimer
 function tip(text){const t=$('#toast'); t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
 const dialog=$('#dialog')
@@ -49,13 +49,20 @@ async function bridge(path,options={}){
   return r
 }
 function channel(){return mix.tracks.find(t=>t.id===selection)}
+function reviewCount(p=proposal){
+  return p?.edits.filter(x=>x.on&&x.after!==x.before).length||0
+}
+function matchAvailable(p=proposal){
+  const me=p?.measurement
+  return !!me&&!p.measuring&&Number.isFinite(me.a.lufs)&&Number.isFinite(me.b.lufs)
+}
+function matchingActive(p=proposal){return !!p?.match&&matchAvailable(p)}
 function audible(){
   if(!proposal)return listenA?project.versions[reference].mix:mix
   const m=listenA?mix:proposal.mix
-  const both=proposal.measurement
-  if(!proposal.match||!both)return m
-  const floor=Math.min(both.a.lufs,both.b.lufs)
-  return {...m,monitor:floor-(listenA?both.a.lufs:both.b.lufs)}
+  if(!matchingActive())return m
+  const {a,b}=proposal.measurement
+  return {...m,monitor:Math.min(a.lufs,b.lufs)-(listenA?a.lufs:b.lufs)}
 }
 function dur(m=audible()){return engine.duration(m)||0}
 function live(){return loop&&range[1]>range[0]&&range[1]<=dur()+1e-5?range.slice():null}
@@ -144,24 +151,44 @@ function toggleLoop(){
 }
 function proposalStart(p,autoplay=true){
   canEdit();assistantError='';pasteContext=null
-  proposal={...p,edits:diffEdits(p.mix),before:{range:[...range],loop,position:engine.position,playing:engine.playing}}
-  $('#app').classList.remove('hiddenPanel');if(matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
+  if(incoming)throw Error('Audition or dismiss the pending Codex mix first.')
+  proposal={...p,revision:mixRevision,edits:diffEdits(p.mix),measuring:false,
+    before:{range:[...range],loop,position:engine.position,playing:engine.playing,zoom,viewStart}}
+  asidePage='review'
+  $('#app').classList.remove('hiddenPanel')
   if(p.focus&&p.focus[1]-p.focus[0]>.01){range=p.focus.slice();loop=true;zoom=1;viewStart=0}
   engine.update(audible(),live());if(p.focus)engine.seek(range[0])
   redraw();if(autoplay)play(true).catch(error)
+  if(!p.measurement||!('truePeak' in p.measurement.b))measureAB()
 }
 function proposalFinish(keep){
   const prev=proposal;if(!prev)return
-  chatDecision(prev,keep?'Kept in working mix':'Preview discarded')
-  proposal=null;listenA=false;request='';$('#app').classList.remove('mobilePanel')
-  if(keep){rememberPass(prev);commit(prev.title,prev.mix);tip('Applied '+prev.title+' · Ctrl Z to undo')}
-  else{
-    range=prev.before.range;loop=prev.before.loop
-    if(!prev.before.playing)engine.pause()
-    sync();engine.seek(prev.before.position);tip('Preview discarded. Working mix unchanged.')
+  if(keep&&!reviewCount(prev))return tip('Select a change to keep.')
+  const stale=prev.revision!==mixRevision||prev.requestId&&(!linkEnabled||Date.now()>=linkExpiry||prev.grant!==chatGrant)
+  if(keep&&stale){proposalFinish(false);return tip('Request a new mix for this revision.')}
+  proposal=null;listenA=false
+  if(linkEnabled&&prev.requestId)asidePage='chat'
+  if(keep){
+    commit(prev.title,prev.mix)
+    const pass=rememberPass(prev)
+    chatDecision(prev,'Kept in working mix',pass)
+    drawAside()
+    tip('Applied '+prev.title+' · Ctrl Z to undo')
+  }else{
+    chatDecision(prev,'Preview discarded')
+    const before=prev.before
+    range=before.range;loop=before.loop;zoom=before.zoom;viewStart=before.viewStart
+    if(!before.playing)engine.pause()
+    sync();engine.seek(before.position)
+    if(before.playing&&!engine.playing)play(true).catch(error)
+    tip('Preview discarded. Working mix unchanged.')
   }
 }
-function compare(a){if(incoming)return tip('Audition or dismiss the pending Codex mix first.');if(a===listenA||(!proposal&&!project.versions.length))return;listenA=a;sync()}
+function compare(a){
+  if(incoming)return tip('Audition or dismiss the pending Codex mix first.')
+  if(a===listenA||(!proposal&&!project.versions.length)||(!a&&proposal&&!reviewCount()))return
+  listenA=a;sync()
+}
 function localPlan(q){try{proposalStart({...KFGuide.local(q,mix,selection),source:'Quick tools'})}catch(e){assistantError=e.message;drawAside()}}
 function freshSession(name,artist,tracks,demo=false){
   const original={tracks,master:0,limit:false}
@@ -176,7 +203,7 @@ function install(data,files,recovered=false){
   files.forEach((m,k)=>engine.buffers.set(k,m.buffer))
   engine.retainSources()
   project=data;mix=data.mix;selection=data.selection||mix.tracks[0]?.id;reference=data.reference||0
-  mixerTrack=selection;curveDrag=drag=null
+  mixerTrack=selection;curveDrag=drag=null;asidePage='quick';selectedPass=null
   historyBack=[];historyAhead=[];liveEdit=null;knobDrag=null;proposal=null;listenA=false;assistantError='';request='';pasteContext=null;agentMode='quick';inspector='mixer'
   range=data.range||[0,engine.duration(mix)];loop=!!data.loop;zoom=1;viewStart=0;ready=true
   normalize();engine.update(mix,live());engine.seek(live()?.[0]||0)

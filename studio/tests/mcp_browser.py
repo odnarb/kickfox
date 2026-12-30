@@ -43,6 +43,19 @@ async def exercise(page, server, sdk):
     async def proposal(tag):
         return await call("propose_mix", revision=revision, requestId=tag, edits=edits)
 
+    async def copy_prompt():
+        if not await action('copyCodex').is_visible():
+            await el('#chatMenu summary').click()
+        await action('copyCodex').click()
+
+    async def wait_for(condition):
+        # The helper's CSP blocks wait_for_function's dynamic evaluation.
+        for _ in range(200):
+            if await state(condition):
+                return
+            await asyncio.sleep(.05)
+        raise AssertionError(condition)
+
     await sdk.initialize()
     await page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     await page.goto("http://" + server.local_host + "/#" + server.token)
@@ -61,7 +74,7 @@ async def exercise(page, server, sdk):
     await expect(el('#codexStatus')).to_have_text('Waiting for a request')
     await expect(el('#aiModel, #reply, #copied')).to_have_count(0)
     await action('fillJoin').click()
-    await action('copyCodex').click()
+    await copy_prompt()
     prompt = await state('window.promptCopy')
     assert all(s in prompt for s in ['kickfox-studio', 'get_session', 'measure_mix', 'measure_preview', 'propose_mix',
                                      'requestId', 'fadeOut', 'fadeIn', await state('mixRevision')])
@@ -69,7 +82,7 @@ async def exercise(page, server, sdk):
     assert await state('!incoming && !proposal && !engine.playing') and await state('mix') == original
     await state("() => { navigator.clipboard.writeText=async()=>{throw Error('denied')} }")
     await el('#request').fill('Soften the highs <gently>')
-    await action('copyCodex').click()
+    await copy_prompt()
     await expect(el('#codexPrompt')).to_be_visible()
     assert (await el('#codexPrompt').input_value()).endswith('Soften the highs <gently>')
     assert await el('#codexPrompt').evaluate('t=>t.selectionStart===0 && t.selectionEnd===t.value.length')
@@ -120,23 +133,101 @@ async def exercise(page, server, sdk):
     assert await state("!incoming && !proposal && !engine.playing") and await state("mix") == original
     print("Region, isolated track and pair analysis passed on bounded calibration buffers.")
     print("Preview measured the candidate privately, without playback or staging.")
+    # An incoming proposal must not throw an unfinished follow-up out of focus.
+    await el('#request').focus()
     offer = await proposal("demo-1")
     assert offer["status"] == "staged" and not offer["duplicate"]
     assert offer["edits"] == candidate["edits"]
     assert (await proposal("demo-1"))["duplicate"]
     audition = action("auditionOffer", "#aside")
+    await expect(el('#request')).to_be_focused()
+    await expect(el('#request')).to_have_value('Soften the highs <gently>')
+    await el('#aside [data-page=review]').click()
     await expect(audition).to_have_count(1)
+    await wait_for('!!incoming?.measurement?.b')
+    assert await state('incoming.measurement.a.truePeak') == measured['truePeak']
+    assert await state('incoming.measurement.b.peak') == candidate['peak']
+    await expect(el('#aside [data-edit]')).to_have_count(0)
+    await expect(el('#aside .offered')).to_have_count(3)
     assert not await state("engine.playing") and await state("mix") == original
     await action("dismissOffer", "#aside").click()
     await expect(audition).to_have_count(0)
+    await expect(el('#request')).to_have_value('Soften the highs <gently>')
     assert not await state("engine.playing") and await state("mix") == original
 
+    # Dismiss returned focus to the previous draft. The next offer can
+    # open Review automatically once the composer is empty.
+    await expect(el('#request')).to_be_focused()
+    await el('#request').fill('')
     assert (await proposal("demo-2"))["status"] == "staged"
     await audition.click()
     await expect(action("play")).to_have_attribute("aria-label", "Pause")
     assert await state("mix") == original and await state("audible().master") == -3
+    await expect(el('#match')).to_be_enabled()
+    await el('#match').check()
+    await action('a', '#aside').click()
+    assert await state('matchingActive() && listenA && Math.abs(audible().monitor + 3)<.01')
+
+    # Change the subset and come back to the same values before the first
+    # render returns. Only the last generation can reinstate monitor matching.
+    await state("""() => {
+        window.savedRender=engine.render
+        window.releases=[]
+        engine.render=function(...args){
+          return new Promise(resolve=>releases.push(()=>resolve(savedRender.apply(this,args))))
+        }
+    }""")
+    gain = el('[data-edit="2"]')
+    await gain.uncheck()
+    await wait_for('releases.length===1')
+    assert await state('listenA && proposal.match && !matchingActive() && !proposal.measurement && !audible().monitor')
+    await expect(el('.reviewMeter .readState')).to_contain_text('Updating')
+    await expect(el('.reviewMeter .chatCompare b').last).to_have_text('—')
+    await expect(el('#aside [data-act=keep]')).to_have_text('Keep 2 changes')
+    await gain.check()
+    await gain.uncheck()
+    await state('releases.shift()()')
+    await wait_for('releases.length===1')
+    assert await state('listenA && !matchingActive() && !proposal.measurement')
+    await state('() => {engine.render=savedRender;releases.shift()()}')
+    await wait_for('matchingActive()')
+    assert await state('listenA && Math.abs(audible().monitor)<.01')
+    assert await state('proposal.measurement.b.truePeak') == measured['truePeak']
+
+    # Silence or an unavailable peak must not become an invented zero.
+    await state("""() => {
+        const b=proposal.measurement.b
+        proposal.measurement.b={...b,lufs:null,truePeak:null}
+        updateReadings(proposal)
+    }""")
+    await expect(el('#match')).to_be_disabled()
+    await expect(el('.chatCompare b').nth(1)).to_have_text('—')
+    await expect(el('.chatCompare b').nth(3)).to_have_text('—')
+    assert await state('!matchingActive() && !audible().monitor')
+    # A failed render is explicitly unmatched until retry succeeds.
+    await state("() => {engine.render=async()=>{throw Error('Fixture error')}}")
+    await gain.check()
+    await expect(el('.reviewMeter .readState')).to_contain_text('Unmatched')
+    await expect(action('measureAB')).to_have_text('Retry')
+    assert await state('listenA && !matchingActive() && !audible().monitor')
+    await state('() => {engine.render=savedRender}')
+    await action('measureAB').click()
+    await wait_for('matchingActive()')
+    assert await state('listenA && Math.abs(audible().monitor + 3)<.01')
+    await action('b', '#aside').click()
+    assert await state('!listenA && audible().monitor===0')
+    for i in range(3):
+        await el(f'[data-edit="{i}"]').uncheck()
+    assert await state('listenA && !reviewCount() && !proposal.measurement && !matchingActive()')
+    await expect(action('keep', '#aside')).to_be_disabled()
+    await expect(action('b', '#aside')).to_be_disabled()
+    await expect(action('b', '#compare')).to_be_disabled()
+    await state('proposalFinish(true)')
+    assert await state('!!proposal && !historyBack.length && !project.passes?.length')
     await action("reject", "#aside").press("Enter")
     assert await state("mix") == original
+    assert await state("!engine.playing && loop && range[0]===14 && range[1]===21 && engine.position===14")
+    print('Measured subsets, monitor matching, stale renders, retry and empty review guards passed.')
 
     assert (await proposal("demo-3"))["status"] == "staged"
     # Verify keyboard access to audition, commit and transport.
@@ -160,9 +251,29 @@ async def exercise(page, server, sdk):
     assert not await state("engine.playing") and await state("mix") == changed
     print("Staged proposals stayed silent. Duplicate, discard, audition, reject, keep and stale revision passed.")
 
+    # Both a grant expiring during audition and disconnection in the
+    # middle of a new offline render must leave the approved mix untouched.
+    async def next_offer(tag):
+        await call('propose_mix', revision=after['revision'], requestId=tag,
+                   edits=[{'track':'master', 'gain':-1}])
+        await audition.click()
+    await next_offer('expired')
+    await state('() => {const expiry=linkExpiry;linkExpiry=Date.now()-1;proposalFinish(true);linkExpiry=expiry}')
+    assert await state('!proposal && !engine.playing && project.passes.length===1')
+    assert await state('mix') == changed
+    await state("""() => {
+        engine.render=()=>new Promise(r=>window.releaseRender=r)
+    }""")
+    await next_offer('disconnect')
+    await wait_for("typeof window.releaseRender==='function'")
     await action("connect", "header").click()
     await action("disableLink", "dialog").click()
+    await state("() => {engine.render=savedRender;releaseRender(null);return reviewQueue}")
+    assert await state('!linkEnabled && !incoming && !proposal && !engine.playing')
+    assert await state('mix') == changed
     await expect(action("enableLink", "dialog")).to_be_visible()
+    await page.get_by_role("button", name="Close dialog").click()
+    await action('ai', '#aside').click()
     await expect(el('#aiModel')).to_have_count(1)
     assert not bridge.PAIR_FILE.exists()
     assert (await sdk.call_tool("get_session", {})).isError

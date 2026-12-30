@@ -163,15 +163,32 @@ function place(){
   importBatch=[]
 }
 function fingerprint(m){return JSON.stringify([m,project.name,project.artist])}
+function exportScope(){
+  const solo=mix.tracks.filter(t=>t.solo).length,muted=mix.tracks.filter(t=>t.mute).length
+  const heard=mix.tracks.filter(t=>!t.mute&&(!solo||t.solo))
+  const current=JSON.stringify(mix)
+  const saved=project.versions.findLast(v=>JSON.stringify(v.mix)===current)
+  const rows=[
+    ['Source','Working mix · '+project.name+' · '+(saved?saved.name:'Current edits')],
+    ['Range','Full song · '+fmt(dur(mix))],
+    ['Playback loop',loop?'Ignored · '+fmt(range[0])+' – '+fmt(range[1]):'Off'],
+    ['Audible',heard.map(t=>t.name).join(', ')||'None'],
+    ['Solo / mute',solo+' solo · '+muted+' muted'],
+    ['Master gain',dbText(mix.master)],
+    ['Proposal',incoming?'Pending · excluded':'None pending']
+  ]
+  return '<dl class="exportScope">'+rows.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+
+    '</dl><p class="exportNote">'+(heard.length?'Only accepted and manual edits are included. Monitor matching stays out of the file.':'No audible tracks. Check mute and solo before rendering.')+'</p>'
+}
 function exportDialog(){
   canEdit();if(!mix.tracks.length)throw Error('Import a recording first.')
   const secs=dur(mix),mp3=api.mp3&&secs<=900
   const v=project.exports.length+1
-  modal('Export mix','<h3>Full song · '+fmt(secs)+'</h3><p>Renders the working mix, including mute and solo. The playback loop is ignored.</p><div class="two">'+field('Title','title',project.name+' (v'+v+')')+field('Artist','artist',project.artist||'Unknown artist')+'</div>'+
+  modal('Check export',exportScope()+'<div class="two">'+field('Title','title',project.name+' (v'+v+')')+field('Artist','artist',project.artist||'Unknown artist')+'</div>'+
   '<label>Format<select id="format"><option value="wav">WAV · stereo, 48 kHz, 24-bit · '+(secs*288000/1048576).toFixed(1)+' MB</option><option value="mp3" '+(mp3?'':'disabled')+'>MP3 · tagged, 256 kbps · '+(secs*32000/1048576).toFixed(1)+' MB</option></select></label>'+
   (!mp3?'<p>'+(secs>900?'MP3 is limited to 15 minutes.':'MP3 needs the desktop launcher with FFmpeg installed. Kickfox can also import WAV.')+'</p>':'')+
   '<p id="filename"></p><div class="actions">'+btn('close','','Cancel','line')+btn('render','download','Render and download','primary')+'</div>')
-  const show=()=>$('#filename').textContent=outputName()
+  const show=()=>$('#filename').textContent='Downloads · '+outputName()
   dialog.oninput=show;show()
 }
 // Kickfox splits a WAV filename at the first space-delimited dash. Keep that
@@ -179,6 +196,7 @@ function exportDialog(){
 function outputArtist(){return cleanName(getField('artist')).replace(/\s+[-–—]\s+/g,'–')}
 function outputName(){return outputArtist()+' - '+cleanName(getField('title'))+'.'+$('#format').value}
 async function renderFile(){
+  canEdit()
   const format=$('#format').value,artist=outputArtist(),title=cleanName(getField('title')),name=outputName()
   if(!getField('title')||!getField('artist'))throw Error('Enter an artist and title.')
   if(project.exports.some(v=>v.name.toLowerCase()===name.toLowerCase()))throw Error('This file was already rendered. Use a new version name.')
@@ -214,12 +232,25 @@ async function renderFile(){
 dialog.addEventListener('close',()=>{stopFile();dialog.oninput=null;importBatch=[];if(exportJob){exportJob.abort();exportJob=null}})
 
 
+// Retain readings only for the exact working snapshot that was measured.
+const acceptedReadings=new WeakMap()
+function mixReadings(){
+  const reading=acceptedReadings.get(mix)
+  if(!Number.isFinite(reading?.lufs))return ''
+  const peak=Number.isFinite(reading.truePeak)?' · '+reading.truePeak.toFixed(2)+' dBTP est.':''
+  return '<br>Full song · '+reading.lufs.toFixed(2)+' LUFS'+peak
+}
 // Revisit one accepted decision without rolling back later edits to other controls.
 function rememberPass(p){
   const changes=p.edits.filter(x=>x.on&&x.before!==x.after).map(x=>({
     track:x.i===-1?null:mix.tracks[x.i].id, key:x.key, before:x.before, after:x.after
   }))
-  project.passes=[{name:p.title,changes},...(project.passes||[])].slice(0,20)
+  if(!changes.length)return
+  const pass={name:p.title,changes}
+  if(!p.measuring&&p.measurement?.b)acceptedReadings.set(mix,p.measurement.b)
+  project.passes=[pass,...(project.passes||[])].slice(0,20)
+  selectedPass=pass
+  return pass
 }
 function validPasses(list){
   if(!Array.isArray(list))return []
@@ -230,25 +261,47 @@ function validPasses(list){
   }))
 }
 function targetOf(c,m){return c.track===null?m:m.tracks.find(t=>t.id===c.track)}
-function revisit(i=0){
-  const pass=project.passes[i],offset=dialog.scrollTop
-  let html='<p>Undo or restore one decision. A manual override is protected until you return it to either listed value.</p>'+
-    '<label>Mix pass<select id="passPick">'+project.passes.map((p,j)=>'<option value="'+j+'" '+(j===i?'selected':'')+'>'+esc(p.name)+' · '+(j===0?'Latest':j+' earlier')+'</option>').join('')+'</select></label>'
-  html+=pass.changes.map((c,j)=>{
-    const target=targetOf(c,mix),current=target?.[c.key],applied=current===c.after,available=!!target&&(applied||current===c.before)
-    return '<div class="listrow"><div><b>'+esc(!target?'Removed clip':c.track===null?'Output':target.name)+' · '+names[c.key]+'</b><p>'+pretty(c.key,c.before)+' → '+pretty(c.key,c.after)+'</p></div><div class="grow"></div>'+btn('toggleOne',null,!available?'Changed':applied?'Undo':'Restore','line','Toggle '+names[c.key],'data-index="'+j+'" '+(!available?'disabled':''))+'</div>'
+function changeLabel(c){
+  const t=targetOf(c,mix)
+  return (c.track===null?'Master':t?.name||'Removed clip')+' · '+(c.key==='master'?'Gain':names[c.key])
+}
+function activeCount(pass){return pass.changes.filter(c=>targetOf(c,mix)?.[c.key]===c.after).length}
+function decisionPanel(){
+  const p=selectedPass
+  if(!p)return '<div class="asideMain"><h3>Mix decisions</h3><p>Keep a change to review or undo it here.</p></div>'
+  const choices=project.passes.map((pass,i)=>'<option value="'+i+'" '+(pass===p?'selected':'')+'>'+esc(pass.name)+' · '+(i?i+' earlier':'Latest')+'</option>').join('')
+  const receipt=chatTurns.find(t=>t.pass===p)
+  const row=(name,detail,action='')=>'<div class="passRow"><div><b>'+esc(name)+'</b><small>'+esc(detail)+'</small></div>'+action+'</div>'
+  const rows=p.changes.map((c,j)=>{
+    const current=targetOf(c,mix)?.[c.key],applied=current===c.after,available=applied||current===c.before
+    const label=changeLabel(c),verb=applied?'Undo':'Restore'
+    const state=available?(applied?'Applied':'Undone'):current===undefined?'Unavailable':'Manual edit protected'
+    return row(label,state+' · '+pretty(c.key,c.before)+' → '+pretty(c.key,c.after),
+      btn('toggleOne',applied?'undo-2':'redo-2',verb,'line',verb+' '+label,'data-index="'+j+'" '+(available&&!frozen()&&!incoming?'':'disabled')))
   }).join('')
-  modal('Mix decisions',html)
-  dialog.scrollTop=offset
-  $('#passPick').onchange=e=>revisit(+e.target.value)
+  return '<div class="asideMain decisions"><h3>Mix decisions</h3><p>'+esc(project.name)+' · Undo one setting without rolling back the rest.</p>'+
+    '<label '+(project.passes.length===1?'hidden':'')+'>Mix pass<select id="passPick">'+choices+'</select></label>'+
+    '<div class="passCount">'+p.changes.length+' kept / '+activeCount(p)+' active</div>'+rows+
+    (receipt?.skipped||[]).map(label=>row(label,'Skipped · Unchanged')).join('')+
+    '<h4>Working mix</h4><p>'+fmt(dur(mix))+' · '+mix.tracks.length+' tracks · Master '+dbText(mix.master)+mixReadings()+'</p>'+
+    (receipt?btn('viewTurn','message-square-text','View conversation','line','View this conversation','data-turn-id="'+esc(receipt.id)+'"'):'')+
+    '<p>Studio keeps up to 20 accepted passes. Later manual edits take priority. Disconnect clears chat.</p></div>'+
+    '<div class="decision">'+btn('export','download','Check export','primary full','Check export',frozen()||!mix.tracks.length?'disabled':'')+'</div>'
+}
+function revisit(i=0){
+  const pass=project.passes?.[i]
+  if(!pass)return tip('No longer in recent decisions.')
+  if(dialog.open)dialog.close()
+  selectedPass=pass;asidePage='decisions';showEngineer()
+  $('#aside [data-page="decisions"]')?.focus({preventScroll:true})
 }
 function toggleOne(j){
-  const i=+$('#passPick').value,c=project.passes[i].changes[j]
-  const next=copy(mix),item=targetOf(c,next)
+  canEdit()
+  if(incoming||!project.passes?.includes(selectedPass))throw Error('Return to the current decision first.')
+  const c=selectedPass.changes[j],next=copy(mix),item=targetOf(c,next)
   if(!item||![c.before,c.after].includes(item[c.key]))throw Error('Setting was changed separately.')
   item[c.key]=item[c.key]===c.before?c.after:c.before
   if(c.track&&item.fadeIn+item.fadeOut>span(item)+1e-6)throw Error('That fade conflicts with the current clip length.')
   if(c.key==='start'&&end(item)>1200)throw Error('Move the clip earlier to keep it inside the timeline.')
   commit('adjust '+names[c.key],next)
-  revisit(i)
 }

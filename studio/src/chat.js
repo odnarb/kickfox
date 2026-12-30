@@ -1,8 +1,12 @@
 // Chat state lives only as long as the opt-in song connection. Never serialize
 // this transcript into a project, an autosave or the external MCP descriptor.
-let chatGrant=null, chatPending=null, chatTurns=[]
+let chatGrant=null, chatPending=null, chatTurns=[], asidePage='quick'
+let chatComposing=false
+let chatView=null, chatDraft='', chatSelection=null, selectedPass=null
 function clearChat(grant=null){
   chatGrant=grant;chatPending=null;chatTurns=[]
+  chatComposing=false;chatView=chatSelection=null;chatDraft='';request=''
+  if(!proposal){asidePage=grant?'chat':'quick';agentMode=grant?'ai':'quick'}
 }
 // Store only concise display values in this song's in-memory history. Capture
 // channel labels now, since a later rename/reorder must not relabel evidence.
@@ -13,7 +17,7 @@ function evidenceRow(m,turn){
   const values=m.other?
     [['Track correlation',m.correlation],['Sum vs power · dB',m.sumVsPowerDb],['Bass sum · dB',m.bassSumVsPowerDb]]:
     [['LUFS',m.lufs],['True peak · dBTP est.',m.truePeak],['Crest · dB',m.crestDb],
-      ['L/R correlation',m.correlation],['Mono change · dB',m.monoDeltaDb]]
+      [(m.track?'Track':'Master')+' L vs R correlation',m.correlation],['Mono change · dB',m.monoDeltaDb]]
   let trial=null
   if(m.edits){
     const signature=JSON.stringify(m.edits)
@@ -21,23 +25,23 @@ function evidenceRow(m,turn){
     if(!trials.includes(signature))trials.push(signature)
     trial=trials.indexOf(signature)+1
   }
-  return {title,range:fmt(m.start)+' – '+fmt(m.end),trial,values:values.map(([k,v])=>[k,level(v)])}
+  return {title,at:turn.at,range:fmt(m.start)+' – '+fmt(m.end),trial,values:values.map(([k,v])=>[k,level(v)])}
 }
 function chatEvidence(t){
   if(!t.evidence?.length)return ''
   const parts=t.evidence.map(e=>'<section><strong>'+esc(e.title)+'</strong><small>'+
-    (e.trial?'Trial '+e.trial+(t.offeredTrial===e.trial?' · Offered':''):'At request')+' · '+esc(e.range)+'</small><dl>'+
+    (e.trial?'Trial '+e.trial+(t.offeredTrial===e.trial?' · Offered':''):'At request')+' · '+esc(e.range)+(e.at?' · '+esc(e.at):'')+'</small><dl>'+
     e.values.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl></section>')
   return '<details class="chatEvidence"><summary>Section readings ('+parts.length+')</summary>'+parts.join('')+'</details>'
 }
 function chatLine(t){
   const state=t.status==='running'?'<div class="chatState" role="status">'+
     '<i></i><span>'+esc(t.activity||'Thinking…')+'</span></div>':''
-  return '<article class="chatTurn"><div class="yourMessage">'+esc(t.prompt)+'</div>'+
+  return '<article class="chatTurn" data-turn="'+esc(t.id)+'"><b class="author">You</b><div class="yourMessage">'+esc(t.prompt)+'</div>'+
     '<div class="agentName">'+icon('audio-lines',15)+' Codex</div>'+
     '<div class="agentMessage">'+esc(t.text)+'</div>'+state+chatEvidence(t)+
     (t.error?'<p class="chatError" role="alert">'+esc(t.error)+'</p>':'')+
-    (t.decision?'<small class="chatDecision">'+esc(t.decision)+'</small>':'')+'</article>'
+    chatReceipt(t)+'</article>'
 }
 function codexPanel(overlap){
   const disabled=mix.tracks.length?'':'disabled'
@@ -46,25 +50,93 @@ function codexPanel(overlap){
     (range&&range[1]-range[0]>=.1?btn('fillRegion','audio-lines',range[1]-range[0]>60?'Inspect first 60 s of range':'Inspect selected range','suggest','',disabled):'')+
     (overlap?btn('fillJoin','blend','Draft a crossfade','suggest'):'')+
     btn('fillSession','sliders-horizontal','Draft a full mix request','suggest','',disabled)+'</div>'
-  const connection='<button class="connectionBanner" data-act="connect">'+icon('plug-zap')+
-    '<span><b id="chatTitle">'+(linkSeen?'Codex active':'Codex enabled')+'</b><small id="codexStatus">'+esc(linkStatus())+'</small></span>'+icon('chevron-right',14)+'</button>'
   const actions=chatPending?btn('stopChat','square','Stop','line','Stop reply and reset Codex context'):
-    btn('send','arrow-up','Send','primary','Send to Codex',disabled)
-  return connection+'</div><div class="chatLog" role="log" aria-label="Song conversation">'+
+    btn('send','send','Send','line','Send to Codex',disabled)
+  const menu='<details id="chatMenu"><summary aria-label="More chat options">'+icon('ellipsis')+'</summary><div>'+
+    '<small id="codexStatus">'+esc(linkStatus())+'</small>'+btn('copyCodex','clipboard-copy','Copy prompt','','Copy prompt for Codex CLI',disabled)+
+    btn('quick','sliders-horizontal','Quick tools','','',proposal||incoming?'disabled':'')+
+    btn('connect','plug-zap','Connection settings')+'</div></details>'
+  return '<div class="chatHead"><b>'+esc(project.name)+' · Session chat</b><div class="grow"></div>'+
+    '<button data-act="connect" class="line online" aria-label="Codex connection"><i></i>Connected</button>'+menu+'</div>'+
+    '<div class="chatLog" role="log" aria-label="Song conversation" tabindex="0">'+
     (chatTurns.length?chatTurns.map(chatLine).join(''):starters)+'</div>'+
-    '<div class="promptBox chatComposer"><textarea aria-label="Mix instructions" rows="3" id="request" maxlength="1500" placeholder="Ask Codex about this mix…" '+disabled+'>'+esc(request)+'</textarea>'+
-    '<div class="row">'+btn('copyCodex','clipboard-copy','Copy prompt','copyFallback','Copy prompt for Codex CLI',disabled)+
-    '<div class="grow"></div>'+actions+'</div><small>Codex uses your account · Audio stays local</small></div>'
+    '<div class="promptBox chatComposer">'+btn('latest','arrow-down','Latest','line','Jump to latest message','hidden')+
+    '<textarea aria-label="Mix instructions" rows="2" id="request" maxlength="1500" placeholder="Ask about this mix…" '+disabled+'>'+esc(chatDraft)+'</textarea>'+
+    '<div class="row"><small>'+(proposal||incoming?'Finish review before sending':'Disconnect clears chat')+'</small><div class="grow"></div>'+actions+'</div></div>'
 }
 function chatScroll(){
   const log=$('.chatLog')
   if(log)log.scrollTop=log.scrollHeight
+  const jump=$('[data-act="latest"]')
+  if(jump)jump.hidden=true
+}
+function atLatest(log){return log.scrollHeight-log.clientHeight-log.scrollTop<=8}
+function rememberReader(){
+  const log=$('.chatLog')
+  if(!log||!chatGrant||log.dataset.grant!==chatGrant)return
+  const input=$('.chatComposer textarea')
+  chatDraft=input.value
+  chatSelection=[input.selectionStart,input.selectionEnd,input.selectionDirection]
+  if(!log.clientHeight)return
+  const top=log.getBoundingClientRect().top
+  const first=$$('.chatTurn').find(el=>el.getBoundingClientRect().bottom>top)
+  chatView={bottom:atLatest(log),first:first?.dataset.turn,offset:first?first.getBoundingClientRect().top-top:0,
+    open:$$('.chatTurn details[open]').map(d=>d.closest('.chatTurn').dataset.turn)}
+}
+function restoreReader(){
+  const log=$('.chatLog')
+  log.dataset.grant=chatGrant
+  const composer=$('.chatComposer textarea')
+  composer.oncompositionstart=()=>{chatComposing=true}
+  composer.oncompositionend=()=>{chatComposing=false}
+  composer.onblur=()=>{chatComposing=false}
+  log.onscroll=()=>{const jump=$('[data-act="latest"]');if(jump)jump.hidden=atLatest(log)}
+  if(chatSelection)$('#request').setSelectionRange(...chatSelection)
+  for(const turn of $$('.chatTurn')){
+    const d=turn.querySelector('details')
+    if(d&&chatView?.open.includes(turn.dataset.turn))d.open=true
+    if(turn.dataset.turn===chatView?.first)log.scrollTop+=turn.getBoundingClientRect().top-log.getBoundingClientRect().top-chatView.offset
+  }
+  if(!chatView||chatView.bottom)chatScroll()
+  else log.onscroll()
+}
+function refreshComposer(){
+  const tools=$('#chatMenu [data-act="quick"]')
+  if(tools)tools.disabled=!!(proposal||incoming)
+  const send=$('.chatComposer [data-act="send"]')
+  if(send)send.disabled=!!(proposal||incoming)||!mix.tracks.length
+  const note=$('.chatComposer small')
+  if(note)note.textContent=proposal||incoming?'Finish review before sending':'Disconnect clears chat'
+}
+function refreshReceipts(log){
+  for(const node of log.querySelectorAll('.chatDecision')){
+    const id=node.closest('.chatTurn').dataset.turn
+    const turn=chatTurns.find(t=>t.id===id)
+    if(!turn?.pass)continue
+    const tmp=document.createElement('template')
+    tmp.innerHTML=chatReceipt(turn)
+    const replacement=tmp.content.firstElementChild
+    if(node.isEqualNode(replacement))continue
+    const focused=node.contains(document.activeElement)
+    node.replaceWith(replacement)
+    if(focused)(replacement.querySelector('button')||log).focus({preventScroll:true})
+  }
+}
+function updateChatRow(turn){
+  const node=$$('.chatTurn').find(el=>el.dataset.turn===turn.id)
+  if(!node)return
+  const open=node.querySelector('details')?.open
+  const tmp=document.createElement('template')
+  tmp.innerHTML=chatLine(turn)
+  const replacement=tmp.content.firstElementChild
+  if(open&&replacement.querySelector('details'))replacement.querySelector('details').open=true
+  node.replaceWith(replacement)
 }
 function chatUpdate(reply){
   const t=chatPending
   if(!t||!reply||reply.id!==t.id||t.stopping&&reply.status!=='stopped')return
   const log=$('.chatLog')
-  const follow=log&&log.scrollHeight-log.clientHeight-log.scrollTop<55
+  const follow=log&&atLatest(log)
   t.status=reply.status
   t.text=reply.text||''
   t.activity=({get_session:'Reading session',measure_mix:'Measuring mix',measure_preview:'Checking preview',
@@ -80,36 +152,38 @@ function chatUpdate(reply){
   }else{
     chatPending=null
     if(log){
-      const item=log.querySelector('.chatTurn:last-child')
-      if(item)item.outerHTML=chatLine(t)
+      updateChatRow(t)
       const stop=$('[data-act="stopChat"]')
-      if(stop)stop.outerHTML=btn('send','arrow-up','Send','primary','Send to Codex',mix.tracks.length?'':'disabled')
+      if(stop)stop.outerHTML=btn('send','send','Send','line','Send to Codex')
+      refreshComposer()
       if(follow)chatScroll()
     }
   }
+  if(log&&!follow)log.onscroll()
   const note=$('#offerReply')
   if(note&&incoming?.chatId===t.id)note.textContent=t.error||t.text||'Preparing review…'
 }
 async function sendChat(){
-  if(chatPending||!linkEnabled||!chatGrant)return
+  if(chatPending||!linkEnabled||!chatGrant||proposal||incoming)return
   const prompt=request.trim()
   if(!prompt){$('#request')?.focus();return tip('Write a message or choose a suggestion.')}
   if(!mix.tracks.length)throw Error('Import some audio first.')
-  const t=chatPending={id:id(),revision:mixRevision,prompt,status:'running',text:'',activity:'Starting Codex…'}
+  const t=chatPending={id:id(),at:new Date().toLocaleTimeString(),revision:mixRevision,prompt,status:'running',text:'',activity:'Starting Codex…'}
   chatTurns.push(t)
   if(chatTurns.length>30)chatTurns.shift()
-  // Keep the composer mounted while the pending turn is appended.
-  request=''
+  // Keep the composer mounted. A delayed response must never redirect the
+  // keyboard away from a fader or dialog the user has moved to since sending.
+  request=chatDraft='';chatSelection=null
   const input=$('#request'),log=$('.chatLog')
   if(input&&log){
     input.value=''
-    const follow=log.scrollHeight-log.clientHeight-log.scrollTop<55||chatTurns.length===1
+    const follow=atLatest(log)||chatTurns.length===1
     if(chatTurns.length===1)log.replaceChildren()
     if(log.childElementCount>=30)log.firstElementChild.remove()
     log.insertAdjacentHTML('beforeend',chatLine(t))
     $('.chatComposer [data-act="send"]').outerHTML=btn('stopChat','square','Stop','line','Stop reply and reset Codex context')
     input.focus({preventScroll:true})
-    if(follow)chatScroll()
+    if(follow)chatScroll();else log.onscroll()
   }
   try{
     t.started=linkRequest('chat',{grantId:chatGrant,turnId:t.id,prompt,revision:t.revision})
@@ -118,7 +192,7 @@ async function sendChat(){
   }catch(e){
     if(t!==chatPending)return
     chatUpdate({id:t.id,status:'error',error:e.message})
-    if(!request){request=prompt;const el=$('#request');if(el)el.value=request}
+    if(!chatDraft){chatDraft=prompt;const el=$('.chatComposer textarea');if(el)el.value=request=prompt}
   }
 }
 async function stopChat(){
@@ -146,23 +220,43 @@ function rememberChatMeasurements(command,result){
   if(command.tool==='propose_mix'&&incoming?.requestId===command.args.requestId){
     incoming.chatId=t.id
     if(t.trials)t.offeredTrial=t.trials.indexOf(JSON.stringify(result.edits))+1
-    if(t.before&&t.after)incoming.measurement={a:t.before,b:t.after}
+    if(t.before&&t.after)seedReview(incoming,t.before,t.after)
     drawAside()
   }
 }
-function chatDecision(p,label){
-  if(!p?.chatId)return
-  const turn=chatTurns.find(t=>t.id===p.chatId)
-  if(turn)turn.decision=label
+function chatDecision(p,label,pass){
+  const turn=chatTurns.find(t=>t.id===p?.chatId)
+  if(!turn||turn.decision)return
+  if(pass){
+    // References and skipped rows are connection-local. Only the accepted
+    // parameters live on the project object serialized by sessions.js.
+    turn.pass=pass
+    turn.skipped=p.edits.filter(x=>!x.on||x.before===x.after).map(x=>
+      (x.i<0?'Master':mix.tracks[x.i].name)+' · '+(x.key==='master'?'Gain':names[x.key]))
+    const both=pass.changes.length===2&&['fadeIn','fadeOut'].every(k=>pass.changes.some(c=>c.key===k))
+    const summary=both?'Both fades':pass.changes.map(changeLabel).join(', ')
+    turn.summary=summary+(turn.skipped.includes('Master · Gain')?' · Master unchanged':'')
+    turn.decision='Kept '+pass.changes.length+' of '+p.edits.length+' changes'
+  }else turn.decision=label
+  updateChatRow(turn)
+}
+function chatReceipt(t){
+  if(!t.decision)return ''
+  const pass=t.pass
+  let body='<b>'+esc(t.decision)+'</b>'
+  if(pass){
+    body+='<span>'+esc(t.summary)+'</span>'
+    if(!project.passes?.includes(pass))body+='<span>No longer in recent decisions</span>'
+    else{
+      const count=activeCount(pass)
+      if(count!==pass.changes.length)body+='<span>'+count+' of '+pass.changes.length+' kept edits active</span>'
+      body+=btn('viewPass','arrow-right','View decisions','','View decisions for this proposal','data-turn-id="'+esc(t.id)+'"')
+    }
+  }
+  return '<div class="chatDecision">'+body+'</div>'
 }
 function chatComparison(p){
   if(!p.chatId)return ''
   const reply=chatTurns.find(t=>t.id===p.chatId)
-  const note='<div id="offerReply" class="agentMessage">'+esc(reply?.error||reply?.text||'Preparing review…')+'</div>'+(reply?chatEvidence(reply):'')
-  const me=p.measurement
-  if(!me)return note
-  const level=n=>Number.isFinite(n)?n.toFixed(2).replace('-','−'):'—'
-  const row=(unit,key)=>'<span>'+unit+'</span><b>'+level(me.a[key])+'</b><b>'+level(me.b[key])+'</b>'
-  return '<div class="chatCompare"><span>Full mix</span><span>Current</span><span>Preview</span>'+
-    row('LUFS','lufs')+row('dBTP est.','truePeak')+row('dBFS peak','peak')+'</div>'+note
+  return '<div id="offerReply" class="agentMessage">'+esc(reply?.error||reply?.text||'Preparing review…')+'</div>'+(reply?chatEvidence(reply):'')
 }

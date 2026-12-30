@@ -1,7 +1,7 @@
 """Layout and keyboard smoke tests with an isolated WebView2 fixture.
 
 Run python studio/verify.py with Playwright Chromium or set CHROMIUM_PATH.
-Each size gets a fresh draft store, a 1x screen and reduced motion. Inspect the
+Each size gets a fresh draft store and reduced motion. Inspect the
 actual rendered boxes and hit targets without taking platform-dependent images.
 """
 import os
@@ -11,7 +11,9 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 APP = Path(os.environ['KF_TEST_PAGE'])
-SIZES = ((1440, 900), (1280, 720), (1920, 1080), (860, 760))
+# CSS viewport and emulated device scale, independent of Windows display settings.
+SIZES = ((1440, 900, 1), (1280, 720, 1), (1920, 1080, 1), (860, 760, 1),
+         (860, 720, 1), (1440, 900, 1.25), (1280, 720, 1.5))
 ARRANGE = '#workspaceModes [data-act=workspace][data-view=arrange]'
 MIX = '#workspaceModes [data-act=workspace][data-view=mix]'
 NAME = re.compile(r'\S')
@@ -46,13 +48,19 @@ def target(locator):
 
 def shell(page):
     settle(page)
-    bad = page.evaluate("""() => ['html', 'body', '#app', 'header', 'footer'].flatMap(s=>{
+    bad = page.evaluate("""() => ['html','body','#app','header','footer','#bar','#aside'].flatMap(s=>{
         const e = document.querySelector(s), r=e.getBoundingClientRect();
+        if (!e.clientWidth) return [];
         return r.left < -1 || r.right > innerWidth+1 || r.top < -1 ||
           r.bottom > innerHeight+1 || e.scrollWidth > e.clientWidth+1 ?
           [[s, r.toJSON(), e.scrollWidth, e.clientWidth]] : [];
     })""")
     assert not bad, ('shell overflow', bad)
+    if page.locator('#aside').is_visible():
+        assert page.evaluate("""() => {
+            const panel=document.querySelector('#aside').getBoundingClientRect();
+            return panel.width >= 339 && document.querySelector('#desk').getBoundingClientRect().right <= panel.left+1;
+        }"""), 'Assistant covered the workspace'
     for selector in ('#project', 'header [data-act=export]', '#play', '#counter',
                      '#compare [data-act=a]', '#compare [data-act=b]'):
         target(page.locator(selector))
@@ -91,10 +99,38 @@ def modal(page, trigger, inside=None):
     expect(button).to_be_focused()
 
 
+def handles(page):
+    """Exercise both edge and fade targets with real pointer coordinates."""
+    initial = page.evaluate('mix')
+    for mode, key, dx in [('fadeIn','fadeIn',24), ('fadeOut','fadeOut',-24),
+                          ('trimL','in',24), ('trimR','out',-24)]:
+        box = page.locator('.clip').first.locator(f'[data-handle={mode}]').bounding_box()
+        assert box['width'] >= 24 and box['height'] >= 24, (mode, box)
+        x, y = box['x']+box['width']/2, box['y']+box['height']/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        assert page.evaluate('drag?.k') == mode
+        page.mouse.move(x+dx, y)
+        expect(page.locator('#editContext')).to_be_visible()
+        page.mouse.up()
+        assert page.evaluate('mix.tracks[0]')[key] != initial['tracks'][0][key]
+        target(page.locator('header [data-act=undo]')).click()
+        assert page.evaluate('mix') == initial
+
+
 def desktop(page):
     loc = page.locator
     js = page.evaluate
     initial = js('mix')
+    # Only the selected clip and its lane selector own Delete.
+    js("document.activeElement.blur()")
+    page.keyboard.press("Backspace")
+    loc(".lane.selected [data-act=mute]").press("Delete")
+    assert js("mix") == initial
+    loc(".clip.selected").press("Delete")
+    assert js("mix.tracks.length") == len(initial['tracks'])-1
+    loc("header [data-act=undo]").click()
+    assert js("mix") == initial
     modal(page, 'header [data-act=connect]')
     modal(page, '#project', '[data-act=open]')
     modal(page, '#counter', '[data-act=seek]')
@@ -158,6 +194,12 @@ def desktop(page):
     target(loc('header [data-act=undo]')).click()
     assert js('mix') == initial
     arrange(page)
+
+
+def review(page):
+    loc = page.locator
+    js = page.evaluate
+    initial = js('mix')
     # The review actions must stay reachable even if the list itself scrolls.
     target(loc('#aside [data-act=ai]')).click()
     expect(loc('#aside [data-act=ai]')).to_be_focused()
@@ -170,15 +212,92 @@ def desktop(page):
     last.click()
     expect(last).to_be_focused()
     expect(last).not_to_be_checked()
-    expect(loc('header [data-act=export]')).to_be_disabled()
+    target(loc('#compare [data-act=a]')).click()
+    expect(loc('#compare [data-act=a]')).to_have_attribute('aria-pressed', 'true')
+    state = '({selection, listenA, edits:proposal.edits, revision:mixRevision, range, loop})'
+    before = js(state)
+    export = loc('header [data-act=export]')
+    expect(export).to_be_disabled()
     page.keyboard.press('Escape')
+    expect(loc('#aside')).to_be_hidden()
+    expect(loc('#connect')).to_be_focused()
+    expect(loc('#reviewCount')).to_be_visible()
+    expect(export).to_be_disabled()
+    assert js(state) == before
+    target(loc('#connect')).click()
+    expect(loc('.reviewList')).to_be_visible()
+    expect(last).not_to_be_checked()
+    expect(export).to_be_disabled()
+    assert js(state) == before
+    target(loc('#aside [data-act=reject]')).click()
     page.wait_for_function('!proposal && !engine.playing')
-    expect(loc('header [data-act=export]')).to_be_enabled()
+    expect(export).to_be_enabled()
     assert js('mix') == initial
 
 
-def check(browser, width, height):
-    context = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1,
+def large_session(page):
+    loc = page.locator
+    js = page.evaluate
+    js(Path(__file__).with_name('gallery_session.js').read_text(encoding='utf-8'))
+    target(loc(MIX)).click()
+    shell(page)
+    bank = loc('.channelBank')
+    master = loc('.bus [data-param=master]')
+    target(master)
+    if page.viewport_size['width'] == 1280:
+        assert bank.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), 'Four strips should fit beside Master'
+        for i in range(4):
+            target(bank.locator('[data-param=gain]').nth(i))
+    target(loc(ARRANGE)).click()
+    # Reuse short slices of the four synthetic buffers to keep rendering inexpensive.
+    js("""() => {
+        const tracks = Array.from({length:32},(_,i)=>({
+            ...mix.tracks[i%4], id:id(), name:'Channel '+i+' '+('Long recording name ').repeat(6),
+            start:0, in:0, out:1, fadeIn:0, fadeOut:0
+        }));
+        const data=freshSession('Long session','Fixture',tracks);
+        validate(data.mix,media);
+        install(data,media);
+    }""")
+    last = loc('.lane .name').last
+    last.scroll_into_view_if_needed()
+    target(last).click()
+    selected = js('selection')
+    offset = loc('.lanes').evaluate('e=>e.scrollTop')
+    assert offset > 0
+    target(loc(MIX)).click()
+    shell(page)
+    target(master)
+    target(bank.locator('.stripSelect').last)
+    expect(bank.locator('.lit')).to_have_attribute('data-track', selected)
+    assert bank.evaluate('e=>e.scrollLeft') > 0
+    pinned = master.bounding_box()
+    bank.evaluate('e=>e.scrollLeft=0')
+    settle(page)
+    target(bank.locator('.stripSelect').first)
+    assert master.bounding_box() == pinned
+    target(loc(ARRANGE)).click()
+    settle(page)
+    assert js('selection') == selected
+    assert abs(loc('.lanes').evaluate('e=>e.scrollTop')-offset) <= 1
+    js("""() => {
+        const next=copy(mix);
+        next.tracks.forEach(t=>t.gain-=1);
+        proposalStart({title:'Balance tracks',mix:next},false);
+    }""")
+    settle(page)
+    edits = loc('#aside [data-edit]')
+    expect(edits).to_have_count(32)
+    edits.last.scroll_into_view_if_needed()
+    target(edits.last)
+    assert loc('.reviewList').evaluate('e=>e.scrollTop>0 && e.scrollWidth<=e.clientWidth+1')
+    target(loc('#aside [data-act=keep]'))
+    target(loc('#aside [data-act=reject]')).click()
+    shell(page)
+
+
+def check(browser, width, height, scale):
+    context = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=scale,
                                   reduced_motion='reduce', locale='en-US')
     page = context.new_page()
     page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
@@ -194,22 +313,20 @@ def check(browser, width, height):
         target(page.locator(ARRANGE))
         target(page.locator(MIX))
         panel = page.locator('#aside')
-        if width == 860 and not panel.is_visible():
-            target(page.locator('[data-act=panel]:visible').first).click()
-            expect(panel).to_be_visible()
-            settle(page)
+        expect(panel).to_be_visible()
         target(panel.locator('[data-act=automix]'))
         target(panel.locator('[data-act=ai]'))
-        if width in (1280, 1440):
+        if width in (1280, 1440) and scale == 1:
             desktop(page)
-        if width == 860 and panel.locator('[data-act=panel]').is_visible():
-            panel.locator('[data-act=panel]').click()
-            settle(page)
-            shell(page)
+        if height == 720 or scale > 1:
+            handles(page)
+        review(page)
+        if height == 720:
+            large_session(page)
         assert not errors, errors
-        print(f'{width}×{height} passed. Waveform boxes {waves}')
+        print(f'{width}×{height} at {scale:.0%} passed. Waveform boxes {waves}')
     except Exception:
-        print(f'Failed at {width}×{height}. Browser errors {errors}')
+        print(f'Failed at {width}×{height} at {scale:.0%}. Browser errors {errors}')
         raise
     finally:
         context.close()

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0a1123"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101316"><meta name="referrer" content="no-referrer">
 <title>Kickfox Studio</title>
 <link rel="icon" href="data:image/svg+xml;base64,[[kickfox.svg]]">
 <style>/*CSS*/</style></head>
@@ -17,7 +17,7 @@
 <button data-act="workspace" data-view="mix" data-i="sliders-vertical" aria-pressed="false" aria-label="Mixer" title="Mixer · 2"><span>Mixer</span></button>
 </nav>
 <div class="grow"></div>
-<button data-act="connect" id="connect" data-i="plug" aria-label="Connect Codex" title="Codex connection"><span>Connect Codex</span></button>
+<button data-act="connect" id="connect" data-i="plug" aria-label="Connect Codex" title="Codex connection"><span>Connect Codex</span><small id="reviewCount" hidden></small></button>
 <i class="divider postlink"></i>
 <div class="row history"><button data-act="undo" data-i="undo-2" title="Undo · Ctrl Z" aria-label="Undo"></button><button data-act="redo" data-i="redo-2" title="Redo · Ctrl Shift Z" aria-label="Redo"></button><i class="divider"></i></div>
 <button data-act="save" data-i="save" aria-label="Save project file" title="Save project file · Ctrl S"></button>
@@ -28,6 +28,7 @@
 <section id="desk">
 <div id="bar" class="row">
 <h2 id="workspaceTitle">Arrangement</h2><i class="divider"></i>
+<span id="editContext" hidden></span>
 <div id="editActions" class="row"><button data-act="split" data-i="scissors" aria-label="Split clip at playhead" title="Split at playhead · S"><span>Split</span></button>
 <button data-act="dup" data-i="copy" title="Duplicate clip · Ctrl D" aria-label="Duplicate"></button>
 <button data-act="delete" data-i="trash-2" aria-label="Remove clip" title="Remove clip · Delete"></button>
@@ -61,6 +62,14 @@
 <button data-act="time" id="counter" title="Go to time"></button>
 </div>
 <div id="compare" class="row"></div>
+<div id="masterOutput" aria-label="Stereo master output" role="group">
+<b>Master</b>
+<div class="meterPair">
+<div class="peakRow">L<div class="meter"><i id="meter-left"></i></div></div>
+<div class="peakRow">R<div class="meter"><i id="meter-right"></i></div></div>
+</div>
+<small id="pk">−∞ dB</small>
+</div>
 </footer>
 </div>
 <div id="dragCover" hidden>Drop audio files to review</div>

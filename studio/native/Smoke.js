@@ -6,22 +6,22 @@
             if (predicate()) return
             await new Promise(resolve => setTimeout(resolve, 50))
         }
-        throw Error(reason+' · '+document.querySelector('#dialog')?.innerText?.slice(0,400))
+        throw Error(reason+' · '+$('#dialog')?.innerText?.slice(0,400))
     }
     try {
-        await until(() => ready && !document.querySelector('#app').inert, 'Demo failed to open')
+        await until(() => ready && !$('#app').inert, 'Demo failed to open')
         check(engine.native && !engine.playing && engine.position === 14, 'Wrong audio backend or initial transport')
-        const click = selector => document.querySelector(selector).click()
+        const click = selector => $(selector).click()
         const closePanel=async()=>{const closed=new Promise(done=>dialog.addEventListener('close',done,{once:true}));dialog.close();await closed}
         click('#productionActions [data-act=record]')
-        await until(() => document.querySelector('#audioDriver')?.disabled===false, 'Recording panel did not initialize')
-        check(document.querySelector('#deviceApply').disabled, 'Recording must require explicit input')
+        await until(() => $('#audioDriver')?.disabled===false, 'Recording panel did not initialize')
+        check($('#deviceApply').disabled, 'Recording must require explicit input')
         await closePanel()
         await openAudioSettings()
-        check(document.querySelector('#audioBuffer').options.length>=8, 'Missing audio buffer selection')
+        check($('#audioBuffer').options.length>=8, 'Missing audio buffer selection')
         await closePanel()
         click('#productionActions [data-act=compose]')
-        check(document.querySelector('#c-voice') && !engine.playing, 'Could not open composer')
+        check($('#c-voice') && !engine.playing, 'Could not open composer')
         await closePanel()
         await new Promise(resolve => setTimeout(resolve, 160))
         click('#productionActions [data-act=produce]')
@@ -42,7 +42,7 @@
             check(section.getChannelData(ch).every((v, i) => v === reference[firstFrame + i]),
                   'Analysis range differs from full render')
         }
-        document.querySelector('[data-q="Smooth the join"]').click()
+        $('[data-q="Smooth the join"]').click()
         await until(() => engine.position > 14.2 && engine.peaks().left > 0, 'Native transport did not advance')
         const before = engine.position
         compare(true)
@@ -62,8 +62,8 @@
         seek(20.92)
         await until(() => engine.position < 15 && engine.playing, 'Loop did not wrap')
         setWorkspace('mix')
-        document.querySelectorAll('.stripSelect')[1].click()
-        const fader = document.querySelectorAll('.strip [data-param=gain]')[1]
+        $$('.stripSelect')[1].click()
+        const fader = $$('.strip [data-param=gain]')[1]
         fader.value = -3
         fader.dispatchEvent(new Event('change',{bubbles:true}))
         check(mix.tracks[1].gain === -3 && mix.tracks[0].gain === -1, 'Channel edit failed')
@@ -73,26 +73,71 @@
         foxfirePass()
         await measureAB()
         check(Math.abs(proposal.measurement.b.lufs + 15.51) < .2,'Prepared mix mismatch')
-        check(document.querySelector('header [data-act=export]').disabled, 'Export during preview')
+        check($('header [data-act=export]').disabled, 'Export during preview')
         await document.fonts.ready
         if (location.protocol === 'http:') {
             check(!!token && !linkEnabled, 'Expected a private helper with no active grant')
-            document.querySelector('#match').click()
+            $('#match').click()
             check(audible().monitor < 0, 'Missing monitor compensation')
-            document.querySelector('[data-act=keep]').click()
+            $('[data-act=keep]').click()
             setWorkspace('arrange')
-            document.querySelector('header [data-act=export]').click()
-            document.querySelector('dialog [data-act=render]').click()
+            $('header [data-act=export]').click()
+            $('dialog [data-act=render]').click()
             await until(() => project.exports.length === 1, 'Native render failed')
             check(!project.exports[0].checked, 'Phone review auto-confirmed')
-            document.querySelector('dialog [data-act=close]').click()
+            $('dialog [data-act=close]').click()
             seek(17.5)
             agentMode = 'quick'
             redraw()
-            await until(() => document.querySelector('#toast').hidden, 'Mix confirmation did not clear')
+            await until(() => $('#toast').hidden, 'Mix confirmation did not clear')
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         } else {
             await until(() => engine.position > 17.25, 'Review stalled')
+            proposalFinish(false)
+            engine.pause()
+            setWorkspace('arrange')
+            selectTrack(mix.tracks[0].id)
+            // Validate the two subsets against native renders.
+            const preview = () => {
+                const pass = KFGuide.parse(JSON.stringify({edits:[
+                    {track:'T1',fadeOut:1}, {track:'T2',fadeIn:1}, {track:'master',gain:-1.5}
+                ]}), mix, selection)
+                proposalStart({...pass,source:'Prepared demo',title:'Foxfire crossfade',focus:[14,21]},false)
+            }
+            preview()
+            await reviewQueue
+            const near = (level, expected) => Math.abs(level - expected) < .05
+            check(near(proposal.measurement.a.lufs,-16.46) && near(proposal.measurement.b.lufs,-18.37),
+                  'Full proposal levels differ from demo')
+            click('#match')
+            compare(true)
+            click('#aside [data-edit="2"]')
+            check(listenA && !matchingActive() && !proposal.measurement, 'Stale monitor adjustment')
+            await reviewQueue
+            check(listenA && near(proposal.measurement.b.lufs,-16.87) && near(audible().monitor,-.41),
+                  'Subset level or matched A gain differs from demo')
+            compare(false)
+            check(audible().monitor===0 && reviewCount()===2, 'Wrong subset on B')
+            proposalFinish(true)
+            await openSnapshot(copy(serial(false)))
+            const kept = project.passes[0]
+            check(kept.changes.length===2 && activeCount(kept)===2 && mix.master===0, 'Reopened decisions differ')
+            revisit()
+            toggleOne(0)
+            check(activeCount(kept)===1 && mix.tracks[1].fadeIn===1, 'Independent Undo failed')
+            toggleOne(0)
+            check(activeCount(kept)===2 && !mix.monitor, 'Restore failed')
+            // Capture the subset in the native window.
+            await demo()
+            preview()
+            click('#aside [data-edit="2"]')
+            await reviewQueue
+            click('#match')
+            click('#inspect [data-tab=clip]')
+            seek(16.6)
+            zoomTo(3.5, 16.6)
+            await until(() => $('#toast').hidden, 'Review confirmation did not clear')
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         }
         send('ok')
     } catch (e) { send(String(e) + '\n' + e.stack) }

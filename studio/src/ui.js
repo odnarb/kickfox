@@ -23,7 +23,7 @@ function split(){
   },key)
 }
 function help(){
-  modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],['Esc','Cancel drag, dialog or preview']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. AI engineer accepts a model reply or connects through the optional local launcher. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
+  modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],['Esc','Cancel a drag, close a dialog or hide the assistant']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. AI engineer accepts a model reply or connects through the optional local launcher. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
 }
 function fixOrder(idx){
   const rows=$$('#dialog .listrow')
@@ -31,6 +31,25 @@ function fixOrder(idx){
   const [item]=importBatch.splice(idx,1);importBatch.splice(idx-1,0,item)
   rows[idx-1].before(rows[idx])
   $$('#dialog .listrow').forEach((r,i)=>r.querySelectorAll('[data-index]').forEach(b=>b.dataset.index=i))
+}
+function toggleDock(){
+  const hidden=$('#app').classList.toggle('hiddenPanel')
+  if(hidden)$('#connect').focus({preventScroll:true})
+  else{
+    const log=$('.chatLog')
+    if(log)log.onscroll()
+    $('#aside [data-page][aria-pressed=true]')?.focus({preventScroll:true})
+  }
+}
+function switchDock(page){
+  if(page==='quick'||page==='ai'){
+    if(proposal||incoming)return
+    if(asidePage==='chat')request=''
+    agentMode=page;assistantError=''
+    if(linkEnabled&&page==='ai')page='chat'
+  }
+  asidePage=page;drawAside()
+  $('#aside [data-page="'+page+'"]')?.focus({preventScroll:true})
 }
 async function act(b){
   const op=b.dataset.act,i=+b.dataset.index,k=b.closest('[data-track]')?.dataset.track
@@ -48,7 +67,10 @@ async function act(b){
     case 'save':saveFile();if(dialog.open)dialog.close();break
     case 'resetChannel':edit('channel processing',n=>{const t=n.tracks.find(t=>t.id===mixerTrack);Object.assign(t,{low:0,mid:0,high:0,compress:0,space:0})});break
     case 'workspace':setWorkspace(b.dataset.view);break
-    case 'connect':connectionDialog();break
+    case 'connect':
+      if(b.id==='connect'&&$('#app').classList.contains('hiddenPanel'))toggleDock()
+      else connectionDialog()
+      break
     case 'enableLink':await enableLink();break
     case 'disableLink':await revokeLink();connectionDialog();break
     case 'auditionOffer':auditionOffer();break
@@ -78,6 +100,18 @@ async function act(b){
     case 'confirmPhone':project.exports[i].checked=true;saveSoon();dialog.close();tip('Listening check recorded for this export.');break
     case 'versions':versions();break
     case 'decisions':revisit();break
+    case 'viewPass':{
+      const t=chatTurns.find(t=>t.id===b.dataset.turnId)
+      revisit(project.passes?.indexOf(t?.pass)??-1);break
+    }
+    case 'viewTurn':{
+      switchDock('chat')
+      const row=$$('.chatTurn').find(el=>el.dataset.turn===b.dataset.turnId)
+      row?.scrollIntoView({block:'center'});row?.querySelector('[data-act=viewPass]')?.focus({preventScroll:true})
+      break
+    }
+    case 'dockTab':switchDock(b.dataset.page);break
+    case 'latest':chatScroll();$('#request')?.focus({preventScroll:true});break
     case 'toggleOne':toggleOne(i);break
     case 'versionSave':saveVersion();break
     case 'useRef':reference=i;dialog.close();listenA=true;sync();break
@@ -113,7 +147,7 @@ async function act(b){
       const key=id();edit('duplicate clip',(n,t)=>n.tracks.splice(n.tracks.indexOf(t)+1,0,{...t,name:(t.name+' copy').slice(0,512),id:key,start:end(t)}),key);break
     }
     case 'delete':edit('remove '+channel().name,n=>n.tracks=n.tracks.filter(t=>t.id!==selection));break
-    case 'panel':if(matchMedia('(max-width:940px)').matches)$('#app').classList.toggle('mobilePanel');else $('#app').classList.toggle('hiddenPanel');break
+    case 'panel':toggleDock();break
     case 'tab':inspector=b.dataset.tab;drawInspector();break
     case 'clipSave':clipSave();break
     case 'reset':edit('reset '+inspector,(n,t)=>{
@@ -128,7 +162,7 @@ async function act(b){
     }
     case 'a':compare(true);break
     case 'b':compare(false);break
-    case 'quick':case 'ai':agentMode=op;assistantError='';drawAside();break
+    case 'quick':case 'ai':switchDock(op);break
     case 'demoPass':foxfirePass();break
     case 'fineTune':fineTune(i);break
     case 'resetValue':$('#f-adjust').value=proposal.edits[i].suggested;break
@@ -150,7 +184,7 @@ async function act(b){
     case 'fillRegion':
       request='Inspect the passage from '+range[0]+' to '+Math.min(range[0]+60,range[1])+' seconds. Check peaks, dynamics and mono compatibility. If clips overlap, compare their bass and possible cancellation. Leave the mix unchanged.'
       $('#request').value=request;$('#request').focus();break
-    case 'copyCodex':await copyCodexPrompt();break
+    case 'copyCodex':$('#chatMenu').open=false;$('#chatMenu summary').focus();await copyCodexPrompt();break
     case 'mastering':await openMastering();break
     case 'send':await sendRequest();break
     case 'cancelAI':agentAbort?.abort();agentAbort=null;drawAside();break
@@ -165,25 +199,32 @@ async function act(b){
   }
 }
 document.addEventListener('click',e=>{
+  if(!e.target.closest('#chatMenu')&&$('#chatMenu')?.open)$('#chatMenu').open=false
   const b=e.target.closest('button[data-act]')
   if(!b||b.disabled)return
   e.preventDefault()
   const owner=b.closest('#aside,#compare,#inspect,#console,#bar,#timeline')
   const hadFocus=b===document.activeElement,track=b.closest('[data-track]')?.dataset.track
-  const attrs=['act','tab','index','q'].filter(k=>b.dataset[k]!=null).map(k=>'[data-'+k+'="'+CSS.escape(b.dataset[k])+'"]').join('')
+  const attrs=['act','page','tab','index','q'].filter(k=>b.dataset[k]!=null).map(k=>'[data-'+k+'="'+CSS.escape(b.dataset[k])+'"]').join('')
   act(b).then(()=>{
     if(!owner||!hadFocus||b.isConnected||dialog.open||document.activeElement!==document.body)return
     const scope=track?owner.querySelector('[data-track="'+CSS.escape(track)+'"]'):owner
-    scope?.querySelector('button'+attrs)?.focus({preventScroll:true})
+    const target=scope?.querySelector('button'+attrs)
+    if(target)target.focus({preventScroll:true})
+    else if(owner.id==='aside'){
+      const next=$('#aside .chatComposer textarea')||$('#aside [data-page][aria-pressed=true]')
+      next?.focus({preventScroll:true})
+    }
   }).catch(error)
 })
 document.addEventListener('submit',e=>e.preventDefault())
 document.addEventListener('input',e=>{
-  if(e.target.id==='request')request=e.target.value
+  if(e.target.id==='request'){request=e.target.value;if(e.target.closest('.chatComposer'))chatDraft=request}
   if(e.target.id==='reply')typedReply=e.target.value
   if(e.target.id==='aiModel')aiModel=e.target.value
 })
 document.addEventListener('change',e=>{
+  if(e.target.id==='passPick'){revisit(+e.target.value);$('#passPick')?.focus()}
   if(e.target.dataset.edit!=null){
     const i=+e.target.dataset.edit
     revise(i,e.target.checked)
@@ -196,38 +237,50 @@ function press(action){
   if(b)b.click()
 }
 window.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.target.isContentEditable)return
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229)return
   const meta=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
   if(dialog.open){
-    if(k==='enter'&&e.target.tagName==='INPUT'){e.preventDefault();dialog.querySelector('.primary,button[data-act="rename"]')?.click()}
+    if(k==='enter'&&e.target.matches('input[type=text],input[type=number],input:not([type])')){e.preventDefault();dialog.querySelector('.primary,button[data-act="rename"]')?.click()}
     return
   }
+  if(!ready||e.target.isContentEditable)return
   if(k==='escape'){
     if(drag)endDrag(true)
     else if(knobDrag||curveDrag){knobDrag=curveDrag=liveEdit=null;sync()}
-    else if(proposal)proposalFinish(false)
-    else $('#app').classList.remove('mobilePanel')
+    else if($('#chatMenu')?.open){$('#chatMenu').open=false;$('#chatMenu summary').focus()}
+    else if(!$('#app').classList.contains('hiddenPanel')&&(!e.target.matches('input,select,textarea')||e.target.closest('#aside')))toggleDock()
     return
   }
-  if(!ready)return
+  const control=e.target.matches('input[type=range],input[type=checkbox]')
+  if(!control&&e.target.matches('input,select,textarea')){
+    if(k==='enter'&&e.target.id==='request'&&!e.shiftKey&&!e.repeat){e.preventDefault();press('send')}
+    if(k==='enter'&&e.target.closest('.clipFields'))press('clipSave')
+    return
+  }
+
   // A dial or fader keeps focus after a drag. Workspace shortcuts should
   // still work there, while text and numeric editors keep ordinary typing.
-  const control=e.target.matches('input[type=range],input[type=checkbox]')
-  if(!meta&&!e.altKey&&['1','2'].includes(k)&&(control||!e.target.matches('input,select,textarea,[contenteditable]'))){
+  if(!meta&&!e.altKey&&['1','2'].includes(k)){
     setWorkspace(k==='1'?'arrange':'mix');return
   }
   if(meta&&['z','y','s'].includes(k)&&control){
     e.preventDefault();if(!e.repeat)press(k==='s'?'save':k==='y'||e.shiftKey?'redo':'undo');return
   }
-  if(e.target.matches('input,select,textarea,[contenteditable]')){
-    if(k==='enter'&&e.target.id==='request'&&!e.shiftKey&&!e.isComposing&&!e.repeat){e.preventDefault();press('send')}
-    if(k==='enter'&&e.target.closest('.clipFields'))press('clipSave')
+  if(!meta&&!e.altKey&&proposal&&['a','b'].includes(k)){
+    e.preventDefault()
+    if(!e.repeat){
+      const controls=$$('#aside input,#aside button')
+      const index=controls.indexOf(e.target)
+      compare(k==='a')
+      if(index>=0)$$('#aside input,#aside button')[index]?.focus({preventScroll:true})
+    }
     return
   }
+  if(control||e.target.closest('summary,a[href]'))return
   if(e.key==='Enter'&&e.target.classList.contains('clip')&&!frozen()){selectTrack(e.target.dataset.track);return}
   if(e.altKey)return
   if((k==='delete'||k==='backspace')&&!e.target.closest('#timeline .clip.selected,#timeline .lane.selected [data-act=select]'))return
-  if(!meta&&k===' '&&e.target.closest('button,summary'))return
+  if(!meta&&(e.target.closest('#aside')||k===' '&&e.target.closest('button')))return
   const action=meta?({s:'save',z:e.shiftKey?'redo':'undo',y:'redo',d:'dup'}[k]):({' ':'play',home:'start',l:'loop',s:'split',delete:'delete',backspace:'delete',f:'fit','=':'zoomin','+':'zoomin','-':'zoomout',a:'a',b:'b'}[k])
   if(action){e.preventDefault();if(!e.repeat)press(action)}
   else if(!meta&&['arrowleft','arrowright'].includes(k)){e.preventDefault();seek(engine.position+(k==='arrowleft'?-1:1))}

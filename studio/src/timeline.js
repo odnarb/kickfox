@@ -32,19 +32,20 @@ function waveform(el,t,leftSec,rightSec){
   ;[[t.start,t.fadeIn],[end(t),-t.fadeOut]].forEach(([s,amt])=>{
     if(!amt)return
     ctx.beginPath();ctx.moveTo(pos(s),h);ctx.lineTo(pos(s),0);ctx.lineTo(pos(s+amt),0);ctx.closePath()
-    ctx.fillStyle='rgba(4,10,24,.74)';ctx.fill()
-    ctx.beginPath();ctx.moveTo(pos(s),h);ctx.lineTo(pos(s+amt),0);ctx.strokeStyle='#fff';ctx.lineWidth=1.35*ratio;ctx.stroke()
+    ctx.fillStyle='rgba(15,18,21,.65)';ctx.fill()
+    ctx.beginPath();ctx.moveTo(pos(s),h);ctx.lineTo(pos(s+amt),0);ctx.strokeStyle='#ffd1a0';ctx.lineWidth=1.8*ratio;ctx.stroke()
   })
 }
 function drawTime(){
   if(workspace!=='arrange')return
-  const board=$('#timeline'),scroll=$('.lanes')?.scrollTop||0
+  const board=$('#timeline'),scroll=$('.lanes')?.scrollTop??viewport().timeline
   const m=audible(),{d,visible,pct}=geometry(),w=board.clientWidth-parseFloat(getComputedStyle(board).getPropertyValue('--head')||180)
   const step=[.05,.1,.2,.5,1,2,5,10,15,20,30,60,120,300,600,1800,3600].find(s=>s/visible*w>=68)||3600
   let ticks='',lines=''
   for(let j=Math.ceil((viewStart-.000001)/step);j*step<=viewStart+visible+.00001;j++){
     const x=pct(j*step)
-    ticks+='<span style="left:'+x+'%">'+fmt(j*step,step<1?2:0)+'</span>'
+    const edge=x*w/100<22?'first':(100-x)*w/100<22?'last':''
+    ticks+='<span class="'+edge+'" style="left:'+x+'%">'+fmt(j*step,step<1?2:0)+'</span>'
     lines+='<i style="left:'+x+'%"></i>'
   }
   for(let j=Math.floor(viewStart/step)*5;j*step/5<viewStart+visible;j++){
@@ -58,24 +59,29 @@ function drawTime(){
     const from=Math.max(t.start,viewStart),to=Math.min(end(t),viewStart+visible)
     const l=pct(from),r=pct(to),silenced=t.mute||solo&&!t.solo,selected=selection===t.id?' selected':''
     const tr=' data-track="'+esc(t.id)+'"'
-    const fade=(side,location)=>'<i class="handle fade '+side+'" data-handle="'+side+'" style="left:clamp(4px,'+location+'%,calc(100% - 12px))" title="Drag to adjust fade"></i>'
+    const fade=(key,s)=>s<from||s>to?'':'<i class="handle fade '+key+'" data-handle="'+key+'" style="left:clamp(12px,'+(s-from)*100/(to-from)+'%,calc(100% - 12px))" title="Drag '+names[key].toLowerCase()+'"></i>'
+    const changedIn=proposal&&!listenA&&t.fadeIn!==mix.tracks[i]?.fadeIn&&from===t.start
+    const cap=changedIn?'Fade in · '+rnd(t.fadeIn)+' s':t.fadeOut&&to===end(t)?'Fade out · '+rnd(t.fadeOut)+' s':t.fadeIn&&from===t.start?'Fade in · '+rnd(t.fadeIn)+' s':fmt(span(t))
     return '<div class="lane'+selected+(silenced?' silent':'')+'" style="--tone:'+trackColor(t)+'"'+tr+'>'+
     '<div class="laneTitle"><div class="row"><span class="num">'+z(i+1)+'</span><button class="name" title="'+esc(t.name)+'" data-act="select" '+locked+'>'+esc(t.name)+'</button></div>'+
-    '<span class="interval">'+fmt(t.start,1)+' – '+fmt(end(t),1)+'</span><div class="row switches">'+btn('mute','','M','',t.mute?'Unmute '+t.name:'Mute '+t.name,'aria-pressed="'+t.mute+'" '+locked)+btn('solo','','S','',t.solo?'Unsolo '+t.name:'Solo '+t.name,'aria-pressed="'+t.solo+'" '+locked)+'<div class="grow"></div><small>'+esc(silenced?t.mute?'Muted':'Solo off':dbText(t.gain))+'</small></div><div class="trackmeter"><i></i></div></div>'+
+    '<div class="row switches">'+btn('mute','','M','',t.mute?'Unmute '+t.name:'Mute '+t.name,'aria-pressed="'+t.mute+'" '+locked)+btn('solo','','S','',t.solo?'Unsolo '+t.name:'Solo '+t.name,'aria-pressed="'+t.solo+'" '+locked)+'<div class="grow"></div><small>'+esc(silenced?t.mute?'Muted':'Solo off':dbText(t.gain))+'</small></div><div class="trackmeter"><i></i></div></div>'+
     '<div class="bed">'+lines+(to>from?'<div class="clip'+selected+'"'+tr+' style="left:'+l+'%;width:'+(r-l)+'%" title="'+esc(t.name)+' · '+fmt(t.start)+' – '+fmt(end(t))+'" role="button" tabindex="0" aria-label="'+esc(t.name)+' from '+fmt(t.start)+' to '+fmt(end(t))+'">'+
-    '<div class="clipCap">'+icon('audio-lines',14)+'<b>'+esc(t.name)+'</b><small>'+fmt(span(t))+'</small></div><canvas data-index="'+i+'" data-from="'+from+'" data-to="'+to+'"></canvas>'+
-    (!frozen()&&from===t.start?'<i class="handle trim left" data-handle="trimL" title="Trim start"></i>'+fade('fadeIn',(t.start+t.fadeIn-from)*100/(to-from)):'')+
-    (!frozen()&&to===end(t)?'<i class="handle trim right" data-handle="trimR" title="Trim end"></i>'+fade('fadeOut',(to-t.fadeOut-from)*100/(to-from)):'')+'</div>':'')+'</div></div>'
+    '<div class="clipCap"><b>'+esc(t.name)+'</b><small>'+cap+'</small></div><canvas data-index="'+i+'" data-from="'+from+'" data-to="'+to+'"></canvas>'+
+    (!frozen()&&from===t.start?'<i class="handle trim left" data-handle="trimL" title="Trim start"></i>':'')+
+    (!frozen()&&to===end(t)?'<i class="handle trim right" data-handle="trimR" title="Trim end"></i>':'')+
+    (!frozen()?fade('fadeIn',t.start+t.fadeIn)+fade('fadeOut',end(t)-t.fadeOut):'')+'</div>':'')+'</div></div>'
   }).join('')
   const overlaps=[]
   for(let a of m.tracks)for(let b of m.tracks)if(a.start<b.start&&end(a)>b.start&&end(a)<end(b))overlaps.push([pct(b.start),pct(end(a))])
-  board.innerHTML='<div class="rulerrow"><div class="row tracksize">'+btn('addTrack','plus','Add track','','Add a track',locked)+'</div>'+
+  board.innerHTML='<div class="rulerrow"><div class="row tracksize"><div><b>'+m.tracks.length+(m.tracks.length===1?' track':' tracks')+'</b><small>'+rnd(dur())+' s</small></div>'+(locked?'':btn('addTrack','plus','','','Add a track'))+'</div>'+
     '<div class="ruler" title="Click to seek or drag to loop"><div class="ticks">'+ticks+'</div></div></div>'+
     '<div class="lanes" style="--count:'+Math.max(1,Math.min(4,m.tracks.length))+'">'+(blob||'<div class="blank">'+icon('audio-lines',36)+'<h2>Start with your audio</h2><p>Drop a recording or a set of stems here.</p>'+btn('import','plus','Import audio','line')+'</div>')+'</div>'+
     '<div class="overlay"><div id="loopShade" class="'+(loop?'enabled':'')+'" style="left:'+pct(range[0])+'%;width:'+(range[1]-range[0])*100/visible+'%"></div>'+
     overlaps.slice(0,12).map(([a,b])=>'<div class="seam" style="left:'+a+'%;width:'+(b-a)+'%"></div>').join('')+'<div id="playhead"></div></div>'+
     (zoom>1?'<input type="range" id="scroll" min="0" max="'+(d-visible)+'" value="'+viewStart+'" step="any" aria-label="Timeline view start">':'')
-  $('.lanes').scrollTop=scroll
+  const lanes=$('.lanes')
+  lanes.scrollTop=scroll
+  board.style.setProperty('--gutter',(lanes.offsetWidth-lanes.clientWidth)+'px')
   $$('.clip canvas').forEach(el=>waveform(el,m.tracks[+el.dataset.index],+el.dataset.from,+el.dataset.to))
   if($('#scroll'))$('#scroll').oninput=e=>{viewStart=+e.target.value;const control=e.target;requestAnimationFrame(()=>{if(!control.isConnected)return;drawTime();$('#scroll')?.replaceWith(control);updateHead()})}
 }
@@ -129,13 +135,37 @@ function trimLimits(t,key,n){
   if(key==='fadeOut')t.fadeOut=clamp(n,0,l-t.fadeIn)
   t.fadeIn=clamp(t.fadeIn,0,span(t));t.fadeOut=clamp(t.fadeOut,0,span(t)-t.fadeIn)
 }
+// Very short clips and complementary fades can share pixels. Use the nearest
+// target, breaking exact ties toward the nearest edge. The small halo outside
+// a target is intentionally inert so a near miss cannot drag the whole clip.
+function clipHandle(clip,e){
+  const area=clip.getBoundingClientRect(),left=e.clientX<area.left+area.width/2
+  let best,score=Infinity
+  for(const h of clip.querySelectorAll('.handle')){
+    const r=h.getBoundingClientRect()
+    const dx=Math.max(0,r.left-e.clientX,e.clientX-r.right)
+    const dy=Math.max(0,r.top-e.clientY,e.clientY-r.bottom)
+    if(dx>4||dy>4)continue
+    const preferred=left===['trimL','fadeIn'].includes(h.dataset.handle)
+    const d=(dx||dy?100:0)+Math.abs(e.clientX-r.left-r.width/2)+(preferred?0:0.01)
+    if(d<score){score=d;best=dx||dy?null:h}
+  }
+  return best
+}
 $('#timeline').addEventListener('pointerdown',e=>{
   if(!ready||e.button!==0||e.target.closest('button,input')||!dur())return
   const rect=$('.ruler').getBoundingClientRect(),lane=e.target.closest('.lane'),clip=e.target.closest('.clip')
   if(lane&&!frozen()&&selection!==lane.dataset.track)selectTrack(lane.dataset.track)
   if(e.clientX<rect.left)return
   const sec=x=>clamp(viewStart+(x-rect.left)*geometry().visible/rect.width,0,dur())
-  const k=clip&&!frozen()?e.target.dataset.handle||'start':'seek'
+  let k='seek'
+  if(clip&&!frozen()){
+    clip.focus({preventScroll:true})
+    const handle=clipHandle(clip,e)
+    if(handle===null)return
+    k=handle?.dataset.handle||'start'
+    handle?.classList.add('active')
+  }
   drag={x:e.clientX,k,sec,origin:sec(e.clientX),clip,base:copy(channel()),moved:false,rect}
   e.preventDefault()
 })
@@ -156,14 +186,23 @@ window.addEventListener('pointermove',e=>{
   trimLimits(t,k,gridTime(startValue+delta*(k==='fadeOut'?-1:1),e))
   drag.t=t
   clip.style.left=geometry().pct(t.start)+'%';clip.style.width=span(t)*100/geometry().visible+'%'
-  clip.querySelector('b').textContent=k+'  '+fmt(k==='trimR'?end(t):k.startsWith('fade')?t[k]:t.start)
+  const label=({start:'Move',trimL:'Trim start',trimR:'Trim end',fadeIn:'Fade in',fadeOut:'Fade out'})[k]
+  const description=label+' · '+rnd(k==='trimR'?end(t):k.startsWith('fade')?t[k]:t.start)+' s'
+  $('#bar').classList.add('editing')
+  $('#editContext').hidden=false;$('#editContext').textContent=description
+  clip.querySelector('b').textContent=description
   if(k.startsWith('fade')){
-    clip.querySelector('.'+k).style.left=(k==='fadeIn'?t[k]/span(t):1-t[k]/span(t))*100+'%'
-    waveform(clip.querySelector('canvas'),t,t.start,end(t))
+    const from=Math.max(t.start,viewStart),to=Math.min(end(t),viewStart+geometry().visible)
+    clip.style.left=geometry().pct(from)+'%';clip.style.width=(to-from)*100/geometry().visible+'%'
+    const pos=k==='fadeIn'?t.start+t[k]:end(t)-t[k]
+    clip.querySelector('.'+k).style.left='clamp(12px,'+(pos-from)*100/(to-from)+'%,calc(100% - 12px))'
+    waveform(clip.querySelector('canvas'),t,from,to)
   }
 })
 function endDrag(cancel){
   const g=drag;drag=null;if(!g)return
+  $('#bar').classList.remove('editing')
+  g.clip?.querySelector('.handle.active')?.classList.remove('active')
   if(cancel){redraw();return}
   if(!g.moved){seek(g.origin);return}
   if(g.range&&g.range[1]-g.range[0]>=.01){range=g.range;loop=true;sync();engine.seek(range[0]);return}

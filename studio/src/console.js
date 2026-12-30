@@ -1,9 +1,20 @@
 // Both workspaces share the same transport, history, mix, track IDs and JUCE engine.
 let workspace='arrange',mixerTrack=null,curveDrag=null,cachedResponse=null
+// DOM trees are rebuilt on a workspace switch; store only viewport offsets per song.
+const views=new WeakMap()
+function viewport(){
+  if(!views.has(project))views.set(project,{timeline:0,bank:0,rack:0})
+  return views.get(project)
+}
 const axes=[['low',150,'Low'],['mid',1000,'Mid'],['high',6000,'High']]
 function setWorkspace(view){
   if(!['arrange','mix'].includes(view)||workspace===view)return
   if(knobDrag||liveEdit||curveDrag||drag)return tip('Finish the current edit first.')
+  if(workspace==='arrange')viewport().timeline=$('.lanes')?.scrollTop||0
+  else {
+    viewport().bank=$('.channelBank')?.scrollLeft||0
+    viewport().rack=$('.rack')?.scrollTop||0
+  }
   workspace=view
   mixerTrack=selection
   redraw()
@@ -24,6 +35,7 @@ function updateWorkspace(){
 function selectMixer(k){
   mixerTrack=k
   if(!frozen()){selection=k;drawAside()}
+  if(!$('.rack')?.clientWidth)$('#app').classList.add('hiddenPanel')
   drawConsole()
 }
 function strip(track,i,locked){
@@ -46,7 +58,7 @@ function drawConsole(){
   if(!m.tracks.length){el.innerHTML='<div class="blank">'+icon('sliders-vertical',36)+'<h2>No channels yet</h2>'+btn('import','plus','Import audio','line')+'</div>';return}
   if(!m.tracks.find(t=>t.id===mixerTrack))mixerTrack=m.tracks.find(t=>t.id===selection)?.id||m.tracks[0].id
   let track=m.tracks.find(t=>t.id===mixerTrack)
-  const last=$('.channelBank')?.scrollLeft||0,ys=$('.rack')?.scrollTop||0
+  const last=$('.channelBank')?.scrollLeft??viewport().bank,ys=$('.rack')?.scrollTop??viewport().rack
   el.innerHTML='<div class="bankWrap"><div class="channelBank">'+m.tracks.map((t,i)=>strip(t,i,locked)).join('')+'</div>'+strip(null,-1,locked)+'</div>'+
     '<div class="rack" data-track="'+esc(track.id)+'" style="--tone:'+trackColor(track)+'">'+
     '<div class="rackTitle">'+icon('audio-lines',19)+'<h2>'+esc(track.name)+'</h2><div class="grow"></div>'+btn('resetChannel','rotate-ccw','Reset','mini','Reset channel processing',locked)+'</div>'+
@@ -55,7 +67,15 @@ function drawConsole(){
     '<div class="rackDials">'+axes.map(([key,hz,name])=>dial(key,track[key],locked).replace('>'+name+'</span>','>'+name+' · '+(hz>=1000?hz/1000+' kHz':hz+' Hz')+'</span>')).join('')+'</div></div>'+
     '<div class="rackFloor"><div><h3>Dynamics</h3>'+dial('compress',track.compress,locked)+'<small>Linked stereo</small></div><div><h3>Space</h3>'+dial('space',track.space,locked)+'<small>Short room</small></div></div></div>'
   $('.channelBank').scrollLeft=last;$('.rack').scrollTop=ys
+  revealStrip()
   drawCurve(track)
+}
+function revealStrip(){
+  const bank=$('.channelBank'),strip=$('.channelBank .lit')
+  if(!bank||!strip)return
+  const row=bank.getBoundingClientRect(),box=strip.getBoundingClientRect()
+  if(box.left<row.left)bank.scrollLeft+=box.left-row.left
+  else if(box.right>row.right)bank.scrollLeft+=box.right-row.right
 }
 function animateConsole(peaks,now){
   for(const strip of $$('#console .strip')){
@@ -168,7 +188,7 @@ function drawOverview(){
   }
 }
 $('#scrub').oninput=e=>seek(Number(e.target.value))
-new ResizeObserver(()=>{if(ready){drawOverview();if(workspace==='mix')drawCurve(audible().tracks.find(t=>t.id===mixerTrack))}}).observe($('#desk'))
+new ResizeObserver(()=>{if(ready){drawOverview();if(workspace==='mix'){revealStrip();drawCurve(audible().tracks.find(t=>t.id===mixerTrack))}}}).observe($('#desk'))
 function overlapPair(){
   const pairs=[]
   for(const a of mix.tracks)for(const b of mix.tracks)if(a.start<b.start&&end(a)>b.start&&end(a)<end(b))pairs.push({a,b,len:end(a)-b.start})

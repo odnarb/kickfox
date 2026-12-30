@@ -137,7 +137,9 @@ class BridgeTests(unittest.TestCase):
             available.assert_not_called()
             self.assertEqual(self.request("/api/production"), features)
             self.request("/api/inspect", {}, {"X-Kickfox-Job": "[]"}, code=400)
-            self.request("/api/stems", wav(), {"X-Kickfox-Token": ""}, code=403)
+            # Authentication must fail before reading any audio. Sending the
+            # whole WAV while the server closes can reset the socket on Windows.
+            self.request("/api/stems", b"", {"X-Kickfox-Token": "", "Content-Length": str(len(wav()))}, code=403)
             self.request("/api/effect", {}, code=415)
             process.assert_not_called()
             options = {"key": "fixture", "index": 0}

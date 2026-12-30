@@ -4,11 +4,15 @@ const pageId=id()
 let mixRevision=id(),incoming=null,linkEvents=[]
 function advanceRevision(){
   mixRevision=id()
-  if(incoming){incoming=null;tip('Working mix changed. Ask Codex for a fresh proposal.')}
+  if(incoming){
+    chatDecision(incoming,'Expired · Request a fresh review')
+    incoming=null
+    if(linkEnabled)asidePage='chat'
+    tip('Working mix changed. Ask Codex for a fresh proposal.')
+  }
 }
 function showEngineer(){
   $('#app').classList.remove('hiddenPanel')
-  if(matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
   drawAside()
 }
 const boundary=KFCommands.create({
@@ -18,9 +22,15 @@ const boundary=KFCommands.create({
   },
   render(m,windowFrames){return engine.render(m,windowFrames)},
   offer(p){
-    if(!linkEnabled||incoming||proposal||listenA||agentAbort||liveEdit||drag||knobDrag||dialog.open||mixRevision!==p.revision)throw Error('Busy')
-    incoming=p
-    showEngineer()
+    if(!linkEnabled||Date.now()>=linkExpiry||incoming||proposal||listenA||agentAbort||liveEdit||drag||knobDrag||curveDrag||dialog.open||mixRevision!==p.revision)throw Error('Busy')
+    incoming={...p,grant:chatGrant,edits:diffEdits(p.mix)}
+    // A late offer must not interrupt a follow-up draft or reopen a dock the
+    // user just closed. The Review tab and transport still signal the offer.
+    const composer=$('.chatComposer textarea')
+    if(!(composer?.value&&composer===document.activeElement)&&!chatComposing)asidePage='review'
+    drawAside()
+    drawFoot()
+    measureAB()
     tip('Codex has a mix ready to review. Your audio is unchanged.')
   }
 })
@@ -46,7 +56,8 @@ async function linkRequest(action,data={},keepalive=false){
 function disconnectLocal(){
   clearTimeout(linkTimer);linkGeneration++;linkEnabled=false;linkExpiry=0;linkSeen=null
   clearChat();incoming=null;linkEvents=[];updateLink()
-  if(ready)drawAside()
+  if(proposal?.requestId&&proposal.revision===mixRevision)proposalFinish(false)
+  else if(ready){drawAside();drawFoot()}
 }
 async function revokeLink(){
   const on=linkEnabled
@@ -125,7 +136,7 @@ function connectionDialog(){
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
   modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div><p>'+esc(info)+'</p>'+
     '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure sections, tracks and mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+
-    '<p>Send uses your signed-in Codex account. Codex receives your messages, settings, track IDs, roles and measurements. Studio keeps audio and filenames local. Disconnecting clears this chat.</p>'+
+    '<p>Send uses your signed-in Codex account. Codex receives your messages, settings, track IDs, roles and measurements. Studio keeps audio and filenames local. Disconnecting clears the conversation and unsent draft. This connection retains up to 30 turns in memory.</p>'+
     '<div id="linkHealth"></div><div id="events"></div>'+
     '<div class="actions">'+(token?btn('close','','Back','line'):'')+options+'</div></div>')
   updateLink()
@@ -151,16 +162,18 @@ async function copyCodexPrompt(){
     $('#codexPrompt').select()
   }
 }
-function offerHTML(){
-  const changes=diffEdits(incoming.mix)
-  return '<div class="asideMain offer"><div class="offerOrigin">'+icon('plug-zap')+'Codex proposal</div><h3>Ready to audition</h3><p>Your mix is unchanged. Listen before keeping '+(changes.length===1?'this change':'these '+changes.length+' changes')+'.</p>'+
-    chatComparison(incoming)+changes.map(x=>'<div class="offered"><b>'+esc(x.i<0?'Master':mix.tracks[x.i].name)+' · '+(x.key==='master'?'Gain':names[x.key])+'</b><small>'+pretty(x.key,x.before)+' → '+pretty(x.key,x.after)+'</small></div>').join('')+
-    '</div><div class="decision"><div class="row">'+btn('dismissOffer','','Dismiss','line')+btn('auditionOffer','play','Audition','primary')+'</div></div>'
-}
+function offerHTML(){return reviewHTML(incoming)}
 function auditionOffer(){
-  if(!incoming||!linkEnabled||mixRevision!==incoming.revision){dismissOffer();return tip('Request a new mix for this revision.')}
+  if(!incoming||!linkEnabled||Date.now()>=linkExpiry||incoming.grant!==chatGrant||mixRevision!==incoming.revision){
+    dismissOffer();return tip('Request a new mix for this revision.')
+  }
+  if(liveEdit||drag||knobDrag||curveDrag||dialog.open)return tip('Finish the current edit first.')
   canEdit()
   const p=incoming;incoming=null
   proposalStart({...p,source:p.chatId?'Codex · Studio chat':'Codex · MCP',title:'Mix proposal'})
 }
-function dismissOffer(){chatDecision(incoming,'Dismissed');incoming=null;drawAside()}
+function dismissOffer(){
+  chatDecision(incoming,'Dismissed');incoming=null
+  if(linkEnabled)asidePage='chat'
+  drawAside();drawFoot()
+}

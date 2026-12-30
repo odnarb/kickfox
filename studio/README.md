@@ -45,10 +45,11 @@ The demo uses two 18-second excerpts of the Kickfox original **Foxfire** by Arc 
 
 1. Open the Windows executable. The editor and demo work offline. Start with your playback volume low.
 2. Press **Space**. The demo loops 0:14–0:21. Listen for a sudden jump between 0:17 and 0:18.
-3. Try **Quick tools → Smooth the join**. Toggle A and B without restarting playback. Discard the preview to return to the rough version.
+3. Try **Tools → Smooth the join**. Toggle A and B without restarting playback. Discard the preview to return to the rough version.
 4. Choose **AI engineer → Preview AI demo mix**. This prepared pass uses a one-second blend, subtle low and high shelf cuts, a softer entrance, a longer ending and a protected master. It is available on the original demo. Use the project menu to reopen the demo after saving your work.
-5. Choose **Compare loudness**, then **Match listening levels**. This turns down the louder side for monitoring only. Switch between the loop and **Play full song**. Uncheck any change, or use its pencil to see what it does and enter a different value.
-6. **Keep mix** creates one undoable change. **Review mix decisions** lets you undo or restore individual settings from the last 20 accepted passes. An intervening manual change to the same control takes priority. Save named versions with the history button next to A/B.
+5. In **Review**, switch between **A Original** and **B Preview**. **Match loudness** turns down the louder side during monitoring. Uncheck an edit or use its pencil to enter a different value. Studio remeasures the selected changes and suspends matching while the numbers update. Use **Retry** if a render fails.
+6. **Keep** applies only the selected changes in one undoable pass. **Decisions** lets you undo or restore individual settings from the last 20 accepted passes. An intervening manual change to the same control takes priority. Save named versions with the history button next to A/B.
+7. **Escape** hides the assistant while preserving your preview, draft and listening position. Reopen it with the panel button or Codex in the header. **Discard** explicitly restores your previous playback state and working mix.
 
 ## Bring your own audio
 
@@ -62,12 +63,12 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Play or pause / toggle loop | Space / L |
 | Compare at the current position | A / B |
 | Seek / return to start | Left or right arrow / Home |
-| Split / duplicate / remove | S / Ctrl D / Delete |
+| Split / duplicate / remove a focused, selected clip | S / Ctrl D / Delete or Backspace |
 | Zoom / fit | Plus or minus / F |
 | Unsnap a drag | Hold Shift |
 | Undo / redo | Ctrl Z / Ctrl Shift Z |
 | Save portable project | Ctrl S |
-| Cancel drag, preview or dialog | Escape |
+| Cancel a drag, close a dialog or hide the assistant | Escape |
 
 The latest draft uses the local WebView2 profile when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ between profiles, application paths and ports. Check that your download completed before replacing a draft.
 
@@ -77,8 +78,8 @@ The latest draft uses the local WebView2 profile when available. Save a **.kickf
 | --- | --- |
 | Quick tools | A rules-based pass examines source RMS, peak, frequency balance, overlap and track labels. It can balance layers, blend adjacent sections, adjust dynamics, pan and room, and set master headroom. |
 | AI engineer · copy and paste | Write a request and press the copy button. Review the generated instructions and paste them into Codex or ChatGPT. Paste the JSON response back into Studio and choose **Preview AI edits**. |
-| AI engineer · Codex chat | Open **Connect-Codex.cmd** once for setup. In Studio, enable the song, type a request and press **Send**. Ask follow-up questions while connected. Review measured changes, then audition, adjust or dismiss them. |
-| External Codex · MCP | Use **Copy prompt** for a separate local CLI client. The seven Studio tools can inspect the session, measure the mix or a proposed change, analyze sections, isolate or compare tracks, and stage edits. |
+| Chat · Codex | Open **Connect-Codex.cmd** once for setup. In Studio, enable the song, type a request and press **Send**. Ask follow-up questions while connected. Review measured changes, then audition, adjust or dismiss them. |
+| External Codex · MCP | Use **Chat → … → Copy prompt** for a separate local CLI client. The seven Studio tools can inspect the session, measure the mix or a proposed change, analyze sections, isolate or compare tracks, and stage edits. |
 | AI engineer · local model | Start the optional desktop helper with an installed local Ollama text model. Choose the model and submit your request. No model is bundled or downloaded. |
 
 Try “make the bass heavier,” “soften the high frequencies,” “give the piano more space,” “pan track 2 left 25%,” or “fade out 2s.” Instrument-specific space needs an identifiable separate part. For compound requests use **AI engineer**. With a specific artistic goal, mention what should remain untouched.
@@ -109,7 +110,7 @@ The true-peak meter estimates intersample peaks at four times the 48 kHz sample 
 
 ## Deliver to Kickfox
 
-**Export mix** renders the whole working song, including solo and mute. It checks sample peaks, stereo decoding and duration before requesting a download through WebView2. Use the suggested revision suffix or choose a new one. The app checks its own history. WebView2 handles disk name conflicts and final placement.
+**Export mix** opens a check of the current version, full duration, audible tracks, solo and mute counts, master gain and any pending proposal. The playback loop, monitor matching and unapproved edits are excluded. Finish an active audition before exporting. Studio renders the entire working song. It checks sample peaks, stereo decoding and duration before requesting a download through WebView2. Use the suggested revision suffix or choose a new one. The app checks its own history. WebView2 handles disk name conflicts and final placement.
 
 The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 kbps and may include encoder padding. Use WAV for exact timing. Copy the file to Android yourself. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.
 
@@ -147,7 +148,7 @@ The portable tests use an isolated WebView2 test double that acknowledges native
 
 The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order, metering, mastering, chat and preview parity. It drives the app-server protocol against a simulated subprocess and the editor with a scripted assistant. Real Windows account access and model quality require a live test. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
 
-**UI review gallery** — With the test requirements and Chromium installed, run `python studio/tests/ui_gallery.py` from the root. The script opens a fresh Chromium context with a simulated desktop host. It writes PNGs and a JSON manifest with five scripted chat turns to `.work/ui-gallery`. Pass `--output` to use a separate empty folder. It uses test signals and the bundled demo, with a calibration tone standing in for rendered audio. It never reads a user's chat history, opens their project or contacts a model. Share the PNGs and manifest for UI review. Use the native tests for audio quality.
+**UI review gallery** — With the test requirements and Chromium installed, run `python studio/tests/ui_gallery.py` from the root. The script opens a fresh Chromium context with a simulated desktop host. It captures separate full and partial approvals, individual undo, compact layouts and a solo export check. It writes PNGs and a JSON manifest with the five scripted turns from the full approval to `.work/ui-gallery`. Pass `--output` to use a separate empty folder. It uses test signals and the bundled demo, with a calibration tone standing in for rendered audio. It never reads a user's chat history, opens their project or contacts a model. Share the PNGs and manifest for UI review. Use the native tests for audio quality.
 
 **Next acceptance run** — Use the Windows app with a real output device. Enable Codex for the demo, request the two fades in [MCP-SETUP.md](MCP-SETUP.md), compare A and B at matched levels, keep one adjustment and undo it. Render the restored mix and verify the 35-second file. Then repeat with two of your own sections.
 

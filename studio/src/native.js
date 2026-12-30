@@ -14,6 +14,7 @@
       this.ctx=new AudioContext({sampleRate:RATE,latencyHint:'interactive'})
       this.buffers=new Map()
       this.native=true
+      this.renderQueue=Promise.resolve()
       this.view=view
       this.report=report
       this.sequence=0
@@ -267,7 +268,9 @@
         Object.assign(options,{firstFrame,frameCount})
       }
       const length=options.frameCount??total
-      const {output}=await this.enqueue(async()=>{
+      // JUCE has one offline worker. Wait outside the upload/transport queue
+      // so playback and A/B switching stay responsive during long renders.
+      const result=this.renderQueue.then(()=>this.enqueue(async()=>{
         for(const t of mix.tracks)t.media=await this.upload(t.media)
         return {output:this.request('render',options,(m,data)=>{
           if(m.channels!==2||m.frames!==length||data.length!==2*length)
@@ -277,8 +280,9 @@
           b.getChannelData(1).set(data.subarray(length))
           return b
         })}
-      })
-      return output
+      })).then(job=>job.output)
+      this.renderQueue=result.then(()=>{},()=>{})
+      return result
     }
   }
   window.KFNativeAudio=KFNativeAudio

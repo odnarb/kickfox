@@ -24,27 +24,27 @@ python studio/build_windows.py && cmd.exe //d //c 'studio\Connect-Codex.cmd'
 
 ## Chat in Studio
 
-Open or import a song first. Choose **Connect Codex → Enable for this song**, then type in **AI engineer**. Choose **Send** or press Enter. Shift+Enter inserts a line break. Each message uses your Codex account and applicable usage limits. There is no separate API key field.
+Open or import a song first. Choose **Connect Codex → Enable for this song**, then type in **Chat**. Choose **Send** or press Enter. Shift+Enter inserts a line break. Each message uses your Codex account and applicable usage limits. There is no separate API key field.
 
 - **Check levels & headroom** fills a measurement request. Press **Send** to get an analysis.
 - For a change, describe your goal and what to preserve. For example, “Try a warmer tone without making the song any louder. Measure it and explain the tradeoff.”
 - Studio requires the embedded assistant to read the current revision, measure the mix and measure the exact candidate before staging. The comparison shows integrated loudness, estimated true peak and sample peak. A manual edit invalidates stale measurements. Request a fresh preview after editing.
-- **Stop** interrupts the current reply and resets model context. Earlier messages remain visible until disconnect. The last 30 exchanges are displayed in this window. Changing songs, disconnecting or reloading ends the conversation. Studio never writes the transcript to a project or autosave.
-- **Copy prompt** is an optional fallback for a separate local CLI conversation. Open a fresh Codex session after updating its tools. The CLI has its own conversation and other permissions.
+- **Stop** interrupts the current reply and resets model context. Earlier messages remain visible until disconnect. The last 30 exchanges are displayed in this window. Selecting a track or hiding the assistant keeps your draft and expanded readings. **Latest** returns to new replies. Changing songs, disconnecting or reloading clears the conversation and unsent draft. Studio never writes the transcript to a project or autosave.
+- **Chat → … → Copy prompt** is an optional fallback for a separate local CLI conversation. Open a fresh Codex session after updating its tools. The CLI has its own conversation and other permissions.
 
 Studio launches `codex app-server` over local pipes with a temporary isolated thread. Only the seven Studio operations below are offered to that thread. Studio checks the isolation acknowledgement before sending the message. If your CLI lacks this feature, update the Windows CLI or use the copy option. If Codex reports that it cannot start a turn, check your local sign-in and usage limits. Chat does not join an existing web or terminal conversation.
 
 ## First listen with Foxfire
 
 1. Save any work before choosing **Open Foxfire demo** from the project menu. Pause playback. Choose **Connect Codex → Enable for this song** and close any open dialogs.
-2. In **AI engineer**, choose **Draft a crossfade → Send**. Codex can compare the current and proposed audio levels before offering any edits.
+2. In **Chat**, choose **Draft a crossfade → Send**. Codex can compare the current and proposed audio levels before offering any edits.
 3. Look for the read, measurement and proposal in Studio’s connection panel. A proposal should arrive silently with exactly two edits. Choose **Dismiss** to leave it out or **Audition** to hear it in the 0:14–0:21 loop.
-4. Turn on **Match listening levels**. If measurements are missing after a manual adjustment, choose **Compare loudness** first. Switch between **A** and **B** without restarting. The level jump at 0:17 should disappear. A fresh demo measures about −16.46 LUFS before and −16.87 LUFS after the two fades. The timeline stays at 35 seconds.
-5. Choose **Discard** or **Keep mix**. **Ctrl+Z** undoes an accepted pass. To reverse just one control, use **Quick tools → Review mix decisions**. Choose **Disconnect** in the connection panel when finished.
+4. Turn on **Match loudness**. After a manual adjustment, matching resumes when the new measurements are ready. The monitor correction stays out of exports. Switch between **A** and **B** without restarting. The level jump at 0:17 should disappear. A fresh demo measures about −16.46 LUFS before and −16.87 LUFS after the two fades. The timeline stays at 35 seconds.
+5. Choose **Discard** or **Keep**. **Ctrl+Z** undoes an accepted pass. Open **Decisions** to undo or restore one accepted control. The original chat receipt records what you kept and shows the current active count separately. Choose **Disconnect** in the connection panel when finished.
 
 ## Mix your own material
 
-Import sections in sequence or align stems. In **AI engineer** choose **Draft a full mix request** or write your own. For example, ask to soften the high frequencies while keeping the bass and master gain unchanged. Press **Send** after the last manual edit. Codex receives numbers and role hints, so it can only target a piano independently if you supply it as a separate part. Use your ears for final decisions.
+Import sections in sequence or align stems. In **Chat** choose **Draft a full mix request** or write your own. For example, ask to soften the high frequencies while keeping the bass and master gain unchanged. Press **Send** after the last manual edit. Codex receives numbers and role hints, so it can only target a piano independently if you supply it as a separate part. Use your ears for final decisions.
 
 ## What crosses the connection
 

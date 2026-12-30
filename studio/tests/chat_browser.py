@@ -19,6 +19,7 @@ class Engineer:
     def __init__(self):
         self.closed = threading.Event()
         self.messages = []
+        self.resume = threading.Event()
 
     def close(self):
         self.closed.set()
@@ -31,6 +32,11 @@ class Engineer:
             return "Late response"
         if prompt == "Fail this":
             raise RuntimeError("Sign in to Codex and try again.")
+        if prompt.startswith("Focus"):
+            if prompt == "Focus slowly":
+                on_text("Still checking")
+                assert self.resume.wait(10)
+            return "Follow-up received."
         snapshot = call("get_session", {})
         assert snapshot["revision"] == revision
         assert "Foxfire" not in str(snapshot)
@@ -107,18 +113,66 @@ def exercise(page, studio):
     action("send").click()
     expect(el(".agentMessage").last).to_contain_text("still in the mix", timeout=10000)
     assert len(studio.pairing.session.messages) == 3
-    # Type immediately after a reply, without re-focusing the composer.
+    composer = el("#request")
     revision = js("mixRevision")
-    expect(el("#request")).to_be_focused()
-    page.keyboard.type("let me")
-    page.keyboard.press("Backspace")
-    expect(el("#request")).to_have_value("let m")
+
+    def type_next():
+        expect(composer).to_be_focused()
+        page.keyboard.type("let me")
+        page.keyboard.press("Backspace")
+        expect(composer).to_have_value("let m")
+        assert js("mixRevision") == revision
+        assert js("mix.tracks.length===2 && loop && !engine.playing")
+        composer.fill("")
+
+    composer.fill("Focus after reply")
+    composer.press("Enter")
+    expect(el(".agentMessage").last).to_have_text("Follow-up received.")
+    expect(el(".chatState")).to_have_count(0)
+    type_next()
+    composer.fill("Focus slowly")
+    composer.press("Enter")
+    expect(el(".agentMessage").last).to_have_text("Still checking")
+    type_next()
+    fader = el("#inspect input[type=range]").first
+    fader.focus()
+    studio.pairing.session.resume.set()
+    expect(el(".chatState")).to_have_count(0)
+    expect(fader).to_be_focused()
+    fader.press("Backspace")
     assert js("mixRevision") == revision
-    assert js("mix.tracks.length===2 && loop && !engine.playing")
+
+    # Stay on the first expanded reading while additional turns arrive.
+    log = el(".chatLog")
+    reading = el(".chatEvidence").first
+    reading.locator("summary").click()
+    log.evaluate("e => e.scrollTop=0")
+    top = reading.bounding_box()["y"]
+    composer.fill("Focus while reading")
+    composer.press("Enter")
+    expect(el(".chatState")).to_have_count(0)
+    composer.press("Shift+Enter")
+    composer.press("1")
+    composer.evaluate("""e => e.dispatchEvent(new KeyboardEvent("keydown", {
+        key:"Enter", bubbles:true, isComposing:true
+    }))""")
+    js("selectTrack(mix.tracks[1].id)")
+    expect(composer).to_have_value("\n1")
+    assert js("workspace==='arrange' && !chatPending && loop && !engine.playing")
+    assert reading.evaluate("e => e.open") and abs(reading.bounding_box()["y"]-top) <= 1
+    composer.press("Escape")
+    expect(el("#connect")).to_be_focused()
+    el("#connect").click()
+    expect(composer).to_have_value("\n1")
+    assert reading.evaluate("e => e.open") and abs(reading.bounding_box()["y"]-top) <= 1
+    action("latest").click()
+    expect(composer).to_be_focused()
+    assert log.evaluate("e => e.scrollHeight-e.scrollTop-e.clientHeight < 2")
     el("#request").fill("Fail this")
     action("send").click()
     expect(el(".chatError")).to_contain_text("Sign in")
     expect(action("send")).to_be_visible()
+    type_next()
     el("#request").fill("Stop this")
     action("send").click()
     expect(el(".agentMessage").last).to_have_text("Waiting to cancel")
@@ -126,6 +180,7 @@ def exercise(page, studio):
     action("stopChat").click()
     assert session.closed.wait(4)
     expect(action("send")).to_be_visible()
+    type_next()
     # Cancel while a native measurement is still in flight. Its late answer
     # must never be sent to the next chat or surface a connection warning.
     js("() => {window.savedRender=engine.render; engine.render=()=>new Promise(r=>window.finishRender=r)}")
@@ -143,9 +198,25 @@ def exercise(page, studio):
     page.wait_for_timeout(300)
     assert js("!incoming && !proposal && linkEnabled && !document.querySelector('#toast').textContent.includes('missed')")
     assert not js("JSON.stringify(serial(false)).includes('Do you see that now?')")
+    # An old receipt must not silently jump to the newest accepted pass.
+    js("""() => {
+        for(let i=1;i<=20;i++){
+            const next=copy(mix)
+            next.master=-2-i/10
+            const edits=diffEdits(next)
+            commit('Later pass',next)
+            rememberPass({title:'Later pass',edits})
+        }
+        drawAside()
+    }""")
+    expect(el(".chatDecision").last).to_contain_text("No longer in recent decisions")
+    expect(el('[data-act="viewPass"]')).to_have_count(0)
+    assert js("project.passes.length===20 && project.passes.every(p=>!p.skipped)")
+    composer.fill("Private unsent draft")
     action("connect").click()
     action("disableLink").click()
-    assert js("!chatGrant && !chatPending && !chatTurns.length && mix.master===-2")
+    assert js("!chatDraft && !chatView && !request && !chatSelection")
+    assert js("!chatGrant && !chatPending && !chatTurns.length && mix.master===-4")
     assert not bridge.PAIR_FILE.exists()
     assert not errors, errors
     print("Chat passed. Measurements, review, follow-up, errors, stop and revocation verified.")
