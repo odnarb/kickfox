@@ -1,4 +1,4 @@
-"""Optional Kickfox Studio desktop bridge. Run python bridge.py from the extracted kit."""
+"""Optional local MCP, model and MP3 helper for the browser or Windows editor."""
 
 import base64
 import contextlib
@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 
 HTML = Path(__file__).resolve().with_name("Kickfox-Studio.html")
+NATIVE = HTML.parent.parent / "builds" / "Kickfox-Studio" / "Kickfox-Studio.exe"
 HOST = "127.0.0.1"
 PORT = 47637
 OLLAMA_PORT = 11434
@@ -553,15 +554,35 @@ class StudioServer(ThreadingHTTPServer):
         super().server_close()
 
 
-def main():
-    if not HTML.is_file():
-        sys.exit("Extract the whole kit with Kickfox-Studio.html next to bridge.py.")
+def native_window(server, executable, *, test=False):
+    """Pass the private URL through a pipe and close the relay with its window."""
+    args = [str(executable), "--bridge"]
+    if test:
+        args.append("--self-test")
+    url = "http://" + server.local_host + "/#" + server.token
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        server = StudioServer()
+        return subprocess.run(args, input=url.encode("ascii"), check=False).returncode
+    finally:
+        server.shutdown()
+
+
+def main():
+    native = "--native" in sys.argv
+    page = NATIVE.with_suffix(".html") if native else HTML
+    if native and not NATIVE.is_file():
+        sys.exit("Build the Windows editor with python studio/build_windows.py first.")
+    if not page.is_file():
+        sys.exit("Build the Studio editor before launching the helper.")
+    try:
+        server = StudioServer(page=page)
     except OSError:
-        server = StudioServer(port=0)
+        server = StudioServer(port=0, page=page)
         print("The usual port is busy. This window has separate autosaves. Open a saved project file.")
     with server:
+        if native:
+            print("Keep this helper open. It stops when the Studio window closes.", flush=True)
+            sys.exit(native_window(server, NATIVE))
         url = "http://" + server.local_host + "/#" + server.token
         print("Kickfox Studio is running on this computer. Keep this window open.")
         print("If no browser opens, check your default browser and restart Studio.")

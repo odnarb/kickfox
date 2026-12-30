@@ -100,7 +100,7 @@ function connectionDialog(){
   const state=linkEnabled?(linkSeen?'Codex active':'Codex enabled'):token?'Allow this session':'Desktop kit required'
   const info=linkEnabled?'Access ends at '+new Date(linkExpiry).toLocaleTimeString()+' or when this project closes.':
     token?'An MCP client running as your computer user can request the current song for up to an hour.':
-    'The standalone editor works offline. To connect Codex, extract the desktop kit, start Studio with the launcher and register its local MCP server.'
+    'To connect Codex, save your project and launch Studio with Start-Studio.cmd. Register its local MCP server, then enable this song.'
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
   modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div><p>'+esc(info)+'</p>'+
     '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure the full mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+

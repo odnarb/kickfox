@@ -26,7 +26,7 @@ npm run android
 
 ## Kickfox Studio
 
-[Studio](studio/README.md) is a separate desktop editor for arranging takes, mixing stems and exporting a song for Kickfox. Run `python studio/build.py`, then open `studio/Kickfox-Studio.html` in desktop Chromium. The offline editor includes the Foxfire demo. No AI connection or player update is required.
+[Studio](studio/README.md) is a separate editor for arranging takes, mixing stems and exporting a song for Kickfox. On Windows, run `python studio/build_windows.py` to build and test the C++/JUCE desktop app. Launch `builds/Kickfox-Studio/Kickfox-Studio.exe`. For a standalone browser build with the same interface, run `python studio/build.py` and open `studio/Kickfox-Studio.html`. Both include Foxfire and work offline.
 
 ## Your music and privacy
 

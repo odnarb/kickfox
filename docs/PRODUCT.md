@@ -20,4 +20,4 @@ There is no desktop executable, hosted service, cloud library or account integra
 
 ## Kickfox Studio
 
-The [original requirements and UX handoff](STUDIO.md) explored creating and finishing music. [Studio Milestone 1](../studio/README.md) implements the finishing workflow in a separate desktop browser editor. It keeps its own draft and portable projects. A rendered audio file and optional playlist backup are the handoff to the existing player. Listening on Android still requires manual confirmation.
+The [original requirements and UX handoff](STUDIO.md) explored creating and finishing music. [Studio](../studio/README.md) implements the finishing workflow as a separate Windows C++/JUCE editor. Its WebView2 interface shares the arrangement, mixer, assistant, keyboard shortcuts and project format with the standalone browser build. A rendered audio file and optional playlist backup are the handoff to the existing player. Listening on Android still requires manual confirmation.

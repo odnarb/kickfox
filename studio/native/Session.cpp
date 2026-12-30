@@ -1,0 +1,83 @@
+#include "Session.h"
+#include <cmath>
+#include <set>
+
+namespace kf {
+using juce::var;
+namespace {
+double number(const var& v, double low, double high) {
+    require(v.isInt() || v.isInt64() || v.isDouble(), "Missing numeric mix control.");
+    const double n = v;
+    require(n >= low && n <= high, "Mix control is outside its supported range.");
+    return n;
+}
+int frames(const var& v) {
+    return static_cast<int>(std::round(number(v, 0, 1200.001) * rate));
+}
+bool flag(const var& v) {
+    require(v.isBool(), "Invalid mix switch.");
+    return v;
+}
+}
+int integer(const var& v, int lo, int hi) {
+    const double n = number(v, lo, hi);
+    require(std::floor(n) == n, "Expected an integer.");
+    return static_cast<int>(n);
+}
+juce::String identifier(const var& v) {
+    auto key = v.toString();
+    require(v.isString() && key.isNotEmpty() && key.length() <= 80 &&
+        key.containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"),
+        "Invalid channel or source identifier.");
+    return key;
+}
+
+Session parseSession(const var& request, const Sources& sources, bool offline) {
+    const auto& mix = request["mix"];
+    const auto* tracks = mix["tracks"].getArray();
+    require(tracks && tracks->size() >= 1 && tracks->size() <= 64, "Expected 1 to 64 channels.");
+    Session s;
+    s.mix.master = (float)number(mix["master"], -60, 12);
+    s.mix.limit = flag(mix["limit"]);
+    // Both export and analysis always render unattenuated, full-length audio.
+    if (!offline) s.mix.monitor = (float)number(mix["monitor"], -160, 0);
+    std::set<juce::String> ids;
+    for (const auto& item : *tracks) {
+        const auto id = identifier(item["id"]);
+        require(ids.insert(id).second, "Repeated channel identifier.");
+        const auto src = sources.find(identifier(item["media"]));
+        require(src != sources.end(), "Audio is missing. Reopen the project.");
+        Track t;
+        t.audio = src->second;
+        t.start = frames(item["start"]);
+        t.offset = frames(item["in"]);
+        const auto end = frames(item["out"]);
+        t.length = end - t.offset;
+        require(t.length > 0 && end <= t.audio->getNumSamples() &&
+                t.start + t.length <= maxFrames, "Clip timing exceeds its source or the song limit.");
+        t.fadeIn = frames(item["fadeIn"]);
+        t.fadeOut = frames(item["fadeOut"]);
+        require(t.fadeIn + t.fadeOut <= t.length + 2, "Fades exceed the clip length.");
+        t.gain = (float)number(item["gain"], -60, 12);
+        t.pan = (float)number(item["pan"], -1, 1);
+        t.low = (float)number(item["low"], -12, 12);
+        t.mid = (float)number(item["mid"], -12, 12);
+        t.high = (float)number(item["high"], -12, 12);
+        t.compress = (float)number(item["compress"], 0, 100);
+        t.space = (float)number(item["space"], 0, 100);
+        t.mute = flag(item["mute"]);
+        t.solo = flag(item["solo"]);
+        s.end = std::max(s.end, t.start + t.length);
+        s.mix.tracks.push_back(std::move(t));
+        s.ids.push_back(id);
+    }
+    if (!offline && !request["loop"].isVoid()) {
+        const auto& range = request["loop"];
+        require(range.isArray() && range.size() == 2, "Invalid loop.");
+        s.loopStart = frames(range[0]);
+        s.loopEnd = frames(range[1]);
+        require(s.loopStart < s.loopEnd && s.loopEnd <= s.end, "Loop outside song.");
+    }
+    return s;
+}
+}

@@ -1,0 +1,29 @@
+#pragma once
+#include "Transport.h"
+#include <juce_audio_devices/juce_audio_devices.h>
+
+namespace kf {
+// No device is opened at launch, during import, or for an offline bounce.
+class Output final : private juce::AudioIODeviceCallback,
+                     private juce::AudioIODeviceType::Listener {
+public:
+    explicit Output(Transport& t) : transport(t) {}
+    ~Output() override { close(); }
+    juce::StringArray names();
+    juce::String selected;
+    void open();
+    void close();
+    bool failed() const { return interrupted.load(); }
+private:
+    void audioDeviceIOCallbackWithContext(const float* const*, int, float* const*, int, int,
+                                         const juce::AudioIODeviceCallbackContext&) override;
+    void audioDeviceAboutToStart(juce::AudioIODevice*) override {}
+    void audioDeviceStopped() override { interrupted = true; }
+    void audioDeviceError(const juce::String&) override { interrupted = true; }
+    void audioDeviceListChanged() override { interrupted = true; }
+    std::atomic<bool> interrupted {false};
+    Transport& transport;
+    std::unique_ptr<juce::AudioIODeviceType> driver;
+    std::unique_ptr<juce::AudioIODevice> device;
+};
+}

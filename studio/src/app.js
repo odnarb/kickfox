@@ -25,7 +25,8 @@ function modal(title,html,wide=false){
   const f=dialog.querySelector('[autofocus]'); if(f)f.focus()
 }
 function error(e){const message=e?.message||String(e);if(dialog.open&&$('#error')){$('#error').textContent=message;$('#error').hidden=false}else tip(message)}
-const engine=new KFAudio()
+const engine=window.kickfoxNative===true&&window.chrome?.webview
+  ?new KFNativeAudio(window.chrome.webview,error):new KFAudio()
 let media=new Map(),project,mix,selection,range,loop=false,snap=true,zoom=1,viewStart=0,inspector='mixer',historyBack=[],historyAhead=[],reference=0,listenA=false,proposal=null,ready=false,dirty=false,drag=null
 let agentMode='quick',request='',pasteContext=null,assistantError='',api={mp3:false,models:[]},agentAbort=null
 function desktopToken(){
@@ -154,6 +155,7 @@ function install(data,files,recovered=false){
   if(ready)revokeLink();advanceRevision();
   engine.pause();agentAbort?.abort();agentAbort=null;engine.buffers.clear();media=files
   files.forEach((m,k)=>engine.buffers.set(k,m.buffer))
+  if(engine.native)engine.retainSources()
   project=data;mix=data.mix;selection=data.selection||mix.tracks[0]?.id;reference=data.reference||0
   mixerTrack=selection;curveDrag=drag=null
   historyBack=[];historyAhead=[];liveEdit=null;knobDrag=null;proposal=null;listenA=false;assistantError='';request='';pasteContext=null;agentMode='quick';inspector='mixer'

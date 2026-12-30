@@ -8,7 +8,7 @@ SHARED = ROOT.parent / "assets"
 ASSETS = ROOT / "assets"
 SRC = ROOT / "src"
 MODULES = (
-    "engine", "assistant", "analysis", "app", "timeline", "sessions",
+    "engine", "native", "assistant", "analysis", "app", "timeline", "sessions",
     "panels", "commands", "console", "link", "ui",
 )
 

@@ -1,0 +1,2 @@
+#pragma once
+static constexpr auto smokeScript = LR"studio(@SMOKE_JS@)studio";

@@ -27,6 +27,18 @@ function help(){
 }
 async function output(){
   modal('Audio output','<label>Playback device<select id="sink"><option value="">System default</option></select></label><p id="sinkHint">The default follows your system sound settings.</p><div class="actions">'+btn('help','keyboard','Help and shortcuts','line')+btn('sink','check','Done','primary')+'</div>')
+  if(engine.native){
+    const sink=$('#sink')
+    sink.disabled=true
+    $('#sinkHint').textContent='JUCE · Native playback and rendering at 48 kHz.'
+    const {names,selected}=await engine.devices()
+    if(sink!==$('#sink'))return
+    for(const name of names)sink.append(new Option(name,name))
+    sink.dataset.current=selected
+    sink.value=names.includes(selected)?selected:''
+    sink.disabled=false
+    return
+  }
   if(!navigator.mediaDevices?.enumerateDevices||typeof engine.ctx.setSinkId!=='function'){$('#sink').disabled=true;$('#sinkHint').textContent='Use your system sound settings in this browser.';return}
   const list=await navigator.mediaDevices.enumerateDevices()
   if(!$('#sink'))return
@@ -64,7 +76,19 @@ async function act(b){
     case 'overlapListen':auditionOverlap();break
     case 'addTrack':importAsTrack=true;$('#importFiles').click();break
     case 'import':importAsTrack=false;$('#importFiles').click();break
-    case 'auditionFile':stopFile();await engine.ctx.resume();auditionSource=engine.ctx.createBufferSource();auditionSource.buffer=importBatch[i].buffer;auditionSource.connect(engine.ctx.destination);auditionSource.start(0,0,6);tip('Auditioning the first six seconds');break
+    case 'auditionFile':{
+      stopFile()
+      const buffer=importBatch[i].buffer
+      if(engine.native)auditionSource=engine.audition(buffer)
+      else{
+        await engine.ctx.resume()
+        auditionSource=engine.ctx.createBufferSource()
+        auditionSource.buffer=buffer
+        auditionSource.connect(engine.ctx.destination)
+        auditionSource.start(0,0,6)
+      }
+      tip('Auditioning the first six seconds');break
+    }
     case 'orderUp':fixOrder(i);break
     case 'place':place();break
     case 'export':exportDialog();break
@@ -86,7 +110,16 @@ async function act(b){
     }
     case 'help':help();break
     case 'settings':await output();break
-    case 'sink':if(!$('#sink').disabled&&$('#sink').value!==engine.ctx.sinkId){engine.pause();await engine.ctx.setSinkId($('#sink').value)}dialog.close();break
+    case 'sink':{
+      const sink=$('#sink')
+      if(!sink.disabled&&sink.value!==(engine.native?sink.dataset.current:engine.ctx.sinkId)){
+        engine.pause()
+        if(engine.native)await engine.device(sink.value)
+        else await engine.ctx.setSinkId(sink.value)
+      }
+      if(sink===$('#sink'))dialog.close()
+      break
+    }
     case 'play':await play();break
     case 'start':seek(0);break
     case 'stop':engine.pause();seek(live()?.[0]||0);break
@@ -237,7 +270,7 @@ window.addEventListener('drop',e=>{
   e.preventDefault();dragLevels=0;$('#dragCover').hidden=true
   if(ready&&e.dataTransfer.files.length&&!dialog.open){importAsTrack=false;prepareImports(e.dataTransfer.files).catch(error)}
 })
-navigator.mediaDevices?.addEventListener('devicechange',()=>{if(engine.playing){engine.pause();tip('Audio devices changed. Check the output before resuming.')}})
+if(!engine.native)navigator.mediaDevices?.addEventListener('devicechange',()=>{if(engine.playing){engine.pause();tip('Audio devices changed. Check the output before resuming.')}})
 async function boot(){
   $$('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
   $('#app').inert=true

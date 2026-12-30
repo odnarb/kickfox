@@ -6,7 +6,7 @@ Codex can inspect a mix, measure it and suggest changes. You decide when to list
 
 ## Register once
 
-Build the offline editor in the repository with `python studio/build.py`. Use a local Windows installation of the Codex CLI and Python 3.10 or newer. Run Studio and Codex under the same Windows account. Use Windows for both processes. Separate WSL or remote hosts cannot share the grant.
+Build the Windows editor with `python studio/build_windows.py` or the standalone browser edition with `python studio/build.py`. Use a local Windows installation of the Codex CLI and Python 3.10 or newer. Run Studio and Codex under the same Windows account. Use Windows for both processes. Separate WSL or remote hosts cannot share the grant.
 
 Open PowerShell in the folder containing `Start-Studio.cmd`. Check the Python version before continuing. The commands create an isolated environment, download the tested MCP SDK and register the local server using absolute paths.
 
