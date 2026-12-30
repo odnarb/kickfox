@@ -3,7 +3,7 @@ from contextlib import ExitStack, redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sys
 import tempfile
 import unittest
@@ -123,12 +123,46 @@ class SetupTests(unittest.TestCase):
         setup.PYTHON.parent.mkdir(parents=True)
         setup.PYTHON.touch()
         (setup.ENV / "pyvenv.cfg").touch()
-        self.read.return_value = self.listing()
         self.run.return_value.returncode = 0
-        setup.setup()
+        for flags in ([], ["-B"], ["-I", "-B"]):
+            with self.subTest(flags=flags):
+                self.transport["args"] = [*flags, str(setup.SERVER)]
+                self.read.return_value = self.listing()
+                self.run.reset_mock()
+                setup.setup()
+                self.prompt.assert_not_called()
+                self.run.assert_called_once()
+                self.assertIn("-c", self.run.call_args.args[0])
+
+    def test_existing_b_only_windows_registration_needs_no_changes(self):
+        root = PureWindowsPath(r"C:\Studio checkout\studio")
+        python = root / ".venv/Scripts/python.exe"
+        server = root / "kickfox_mcp.py"
+        self.transport["command"] = str(python)
+        with patch.multiple(setup, Path=PureWindowsPath, PYTHON=python, SERVER=server):
+            for script in (str(server), server.as_posix()):
+                with self.subTest(script=script):
+                    self.transport["args"] = ["-B", script]
+                    self.read.return_value = self.listing()
+                    self.assertTrue(setup.registered("codex.exe"))
         self.prompt.assert_not_called()
-        self.run.assert_called_once()
-        self.assertIn("-c", self.run.call_args.args[0])
+        self.run.assert_not_called()
+
+    def test_b_only_still_requires_enabled_stdio_and_matching_paths(self):
+        self.transport["args"] = ["-B", str(setup.SERVER)]
+        cases = [self.listing(False)]
+        for change in (dict(type="http"), dict(command="other.exe"),
+                       dict(args=["-B", "other.py"]), dict(args=["-c", str(setup.SERVER)]),
+                       dict(args=["-B", str(setup.SERVER), "extra"]), dict(args=[]),
+                       dict(args=[None])):
+            with patch.dict(self.transport, change):
+                cases.append(self.listing())
+        for data in cases:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                self.read.return_value = data
+                setup.setup()
+        self.prompt.assert_not_called()
+        self.run.assert_not_called()
 
     def test_conflicts_and_malformed_inventory_stop_setup(self):
         disabled = self.listing(False)

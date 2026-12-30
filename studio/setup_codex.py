@@ -74,13 +74,27 @@ def registered(cli):
     if not matches:
         return False
     entry = matches[0]
-    t = entry.get("transport") or {}
-    if (len(matches) != 1 or not entry.get("enabled") or t.get("type") != "stdio"
-            or Path(t.get("command") or "") != PYTHON
-            or t.get("args") not in ([str(SERVER)], ["-I", "-B", str(SERVER)])):
-        raise ValueError("Existing kickfox-studio configuration differs or is disabled. "
-                         "Inspect it with 'codex mcp get kickfox-studio'. No replacement made.")
-    return True
+    transport = entry.get("transport")
+    if len(matches) != 1:
+        reason = "Multiple kickfox-studio registrations found."
+    elif entry.get("enabled") is not True:
+        reason = "The existing kickfox-studio registration is disabled or missing its enabled flag."
+    elif not isinstance(transport, dict) or transport.get("type") != "stdio":
+        reason = "The existing kickfox-studio registration does not use stdio."
+    else:
+        command, args = transport.get("command"), transport.get("args")
+        if not isinstance(command, str) or Path(command) != PYTHON:
+            reason = f"The existing registration uses a different Python. Expected {PYTHON}."
+        # Earlier launchers used either a bare script or -B alone. Keep the
+        # permitted flags narrow and check the script as a Windows path.
+        elif (not isinstance(args, list) or not args or not isinstance(args[-1], str)
+              or args[:-1] not in ([], ["-B"], ["-I", "-B"])):
+            reason = "Unexpected Python arguments for kickfox-studio."
+        elif Path(args[-1]) != SERVER:
+            reason = f"The existing registration points to another script. Expected {SERVER}."
+        else:
+            return True
+    raise ValueError(reason + " Inspect 'codex mcp get kickfox-studio'. No replacement made.")
 
 
 def installed():
