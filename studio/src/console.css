@@ -1,0 +1,169 @@
+/* Workspace hierarchy and compact listening controls */
+:root{--bg:#080f1e;--panel:#121b2f;--shade:#0c1528;--hi:#202d47;--side:344px;--head:194px;--fire:#ff794e;--outline:#27344b;--muted:#afbed7}
+#app{grid-template-rows:70px minmax(0,1fr) 88px}
+header{gap:8px;padding-inline:22px}
+header [data-act=export].primary{background:#f6f8ff;color:#10182c}
+header [data-act=export].primary:hover{background:#d8e2f7}
+#workspaceModes{display:flex;border-radius:8px;padding:3px;background:#080e1e;border:1px solid var(--outline);gap:3px}
+#workspaceModes button{height:32px;padding-inline:14px;border-radius:6px}
+#workspaceModes button[aria-pressed=true]{background:#263451;color:white}
+#workspaceModes button[aria-pressed=true] svg{color:#ffa37d}
+#connect{color:#c8d4ea;height:37px}
+#connect.online{color:var(--aqua);background:#12313a}
+#project b{max-width:13vw}
+#bar{gap:4px;background:#10192d}
+#editActions,#zoomActions{gap:3px}
+#editActions>button,#zoomActions>button{height:32px}
+#range.loop{color:#7ce1d0;background:#133539}
+.laneTitle{gap:12px}
+.laneTitle .interval{margin-top:-6px;font:11px var(--mono);color:var(--muted)}
+.lane.selected .laneTitle{background:color-mix(in srgb,var(--tone) 5%,var(--shade))}
+.laneTitle .num{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;border-radius:6px;background:color-mix(in srgb,var(--tone) 12%,var(--shade))}
+.bed{background-color:var(--bg)}.bed>i.minor{background:#111a2c}
+.ruler{background:none}
+.ticks i{position:absolute;bottom:0;width:1px;height:7px;background:#34415d}
+.ticks span:first-child:not(:only-of-type){transform:translateX(1px)}
+.ticks span:last-of-type{transform:translateX(-100%);padding-right:5px}
+.ticks span{font-size:12px}
+.clip{border-radius:6px}
+.clip.selected{background:color-mix(in srgb,var(--tone) 12%,#0b1227)}
+.clipCap{font-size:13px;padding-inline:14px}
+.clip.selected .clipCap:before{display:none}
+.clipCap b{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.clip.selected .clipCap b:after{content:' · selected';font:12px 'Segoe UI',Arial,sans-serif}
+.clipCap small{font-size:12px}
+.knob{--size:55px}
+.knob i{background:linear-gradient(155deg,#3a4a65,#1f2b41 72%);box-shadow:inset 0 1px #788da877,0 2px 4px #070b19}
+.knob i:after{width:2px;border-radius:2px;left:calc(50% - 1px);height:11px}
+.controls .dial{margin-block:4px}.controls .master{gap:7px}.master .meter{height:9px}
+#sweep,.overview input{position:absolute;width:100%;height:100%;margin:0;inset:0;cursor:crosshair}
+.overview{height:35px;position:relative;flex:1;max-width:204px;min-width:90px}
+#songRail{display:flex;gap:23px;align-items:center;min-width:0}
+#overviewPlay{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--fire);pointer-events:none}
+.overview input{opacity:0}.overview:focus-within{outline:1px solid var(--fire)}
+#now b,#now small{max-width:11vw}
+#play{height:53px;width:53px}
+#compare>span{font-size:13px}
+#counter small{color:var(--muted)}
+/* Review and pending commands */
+#aside{background:#0c1528}
+.scene{height:clamp(123px,17.5vh,225px)}
+.scene h2{font-size:21px;bottom:13px}
+.asideMain{padding-top:2px}
+.asideMain .switch button{height:32px;font-size:12.5px;gap:6px}
+.asideMain .switch svg{height:15px;width:15px}
+.asideMain h3{margin-top:18px;font-size:18px}
+.asideMain p{line-height:1.48;margin-bottom:14px}
+.asideMain h4{font-size:13px;font-family:var(--face);font-weight:600;margin:17px 0 6px}
+.suggest{height:37px}
+.seamHint,.connectionBanner{display:flex;align-items:center;justify-content:flex-start;width:100%;padding:11px 13px;gap:11px;margin-top:12px;background:#16223a;min-height:58px;color:#f5f7ff;text-align:left}
+.seamHint b,.seamHint small,.connectionBanner b,.connectionBanner small{display:block}
+.seamHint small,.connectionBanner small{font:12px var(--mono);margin-top:3px}
+.seamHint>svg,.connectionBanner>svg:last-child{margin-left:auto}
+.joinGlyph{display:grid;place-items:center;width:33px;height:33px;border-radius:7px;background:#26364d;color:var(--aqua)}
+.connectionBanner{color:var(--aqua);margin:10px 0 0}
+.connectionBanner small{font:12px sans-serif;white-space:normal}
+.reviewHead p{margin-top:3px}.reviewHead h3{font-size:19px}
+.trackGroup{display:flex;align-items:center;gap:7px;padding:13px 0 4px;font:13px var(--face);color:var(--tone);overflow-wrap:anywhere}
+.adjustRow{gap:4px}
+.change{padding:10px 0;gap:9px}
+.change>div{display:flex;justify-content:space-between;flex:1;align-items:center;flex-wrap:wrap;min-width:0;gap:3px}
+.change b{font-family:inherit;font-size:13px;font-weight:500}
+.change small{font-size:11.5px;margin-top:0}
+.adjustRow>button{height:32px}
+.change input:not(:checked)+div>small{text-decoration:line-through}
+.offerOrigin{display:flex;align-items:center;gap:8px;color:var(--aqua);font:13px var(--face)}
+.offered{padding:12px 0;border-bottom:1px solid var(--outline)}.offered small{display:block;margin-top:5px;font:12px var(--mono)}
+.connection .linkTitle{display:flex;gap:10px;align-items:center;color:var(--aqua)}
+.permissions{padding:11px 14px;background:#0c1528;border-radius:8px;margin:16px 0}.permissions div{display:flex;align-items:center;gap:12px;padding:7px 0}.permissions svg{color:var(--muted)}
+#linkHealth{font-size:13px;color:var(--muted)}#events>div{display:flex;justify-content:space-between;margin:4px 0;color:var(--aqua);font-size:13px}
+#events{margin-bottom:16px}
+#studioTag{font-size:11px}
+/* Channel bank. Each fader and EQ view writes through the same editor transaction. */
+#app[data-view=mix] #desk{grid-template-rows:58px minmax(0,1fr)}
+#console{display:flex;min-height:0;min-width:0;overflow:auto;align-items:stretch}
+#console>.blank{width:100%}
+#console .mini,#mixerActions .mini{font-size:12px}
+.bankWrap{flex:1 0 45%;min-width:295px;min-height:435px;display:flex;overflow:hidden}
+.channelBank{flex:1;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity}
+.strip{flex:1 0 124px;min-width:0;display:flex;flex-direction:column;align-items:center;border-right:1px solid var(--outline);background:#0d162a;padding:15px 11px 19px;scroll-snap-align:start}
+.strip.lit{background:color-mix(in srgb,var(--tone) 5%,#0d162a)}
+.strip.bus{flex:0 0 clamp(125px,11vw,192px);background:#141e33}
+.strip .stripSelect,.busHeader{width:100%;justify-content:center;display:flex;align-items:center;height:36px;gap:7px;font-size:14px;font-weight:700;border-radius:7px;padding-inline:10px;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,#0d162a);white-space:nowrap}
+.strip .stripSelect small{font:12px var(--mono);color:var(--tone)}
+.strip .stripSelect b{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.strip .stripSelect[aria-pressed=true]{outline:1px solid var(--tone);background:color-mix(in srgb,var(--tone) 14%,#0d162a)}
+.strip .switches,.guard{display:flex;align-items:center;gap:8px;margin-top:14px;height:32px}
+.strip .switches button{width:35px;height:29px}
+.guard label{margin:0;font-size:12px;cursor:pointer}.guard input{width:15px;height:15px}
+.trimSpace{height:123px;display:flex;justify-content:center;align-items:center}
+.trimSpace .knob{--size:48px}
+.trimSpace .dial{margin:0}
+.stereoStatus{display:grid;justify-items:center;gap:8px;color:var(--muted)}
+.channelPeak,.faderLabel{font:13px var(--mono);white-space:nowrap}
+.channelPeak{margin:1px 0 8px 63px;color:var(--muted);font-size:11px}
+.faderLabel{background:var(--shade);border:1px solid var(--outline);padding:6px 10px;border-radius:5px;color:var(--tone);margin-top:18px}
+.faderArea{display:flex;position:relative;gap:10px;flex:1;min-height:128px;margin-block:8px}
+.scale{position:relative;width:26px}.scale span{position:absolute;right:0;transform:translateY(-50%);color:#96a8c7;font:11px var(--mono)}
+.fader{position:relative;width:35px;display:flex;justify-content:center;align-items:center}
+.fader:before{content:'';pointer-events:none;position:absolute;inset:0 2px;background:repeating-linear-gradient(to bottom,#46526b 0 1px,transparent 1px calc(100% / 24));border-bottom:1px solid #46526b}
+.fader:after{content:'';width:5px;border-radius:3px;background:#060c19;border:1px solid #2c3a53;position:absolute;top:-4px;bottom:-4px;left:14px;pointer-events:none}
+.fader input[type=range]{appearance:none;writing-mode:vertical-lr;direction:rtl;background:none;width:35px;height:calc(100% + 40px);position:absolute;z-index:1;margin:0;cursor:ns-resize}
+.fader input[type=range]::-webkit-slider-thumb{appearance:none;width:32px;height:40px;border-radius:5px;border:1px solid #8b9bb3;box-shadow:0 4px 7px #070d1c;background:linear-gradient(#7b8aa1,#465873 11%,#26354e 42%,var(--tone) 44% 53%,#24344f 55%,#415573 93%,#1f3048)}
+.fader input[type=range]:disabled{opacity:.75}
+.VU{display:flex;gap:3px;min-width:15px;justify-content:center}
+.VU div{width:10px;position:relative;background:#263249;overflow:hidden;border-radius:2px}
+.VU i{position:absolute;bottom:0;width:100%;height:100%;background:linear-gradient(to top,#48c3a4,#72e5ca 68%,#f9c363 79%,#ff7962 83.33%);clip-path:inset(100% 0 0);transition:clip-path .07s linear}
+.VU div:after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(transparent 0 4px,#0e192a 4px 6px)}
+.rack{min-width:320px;flex:0 0 min(49%,625px);display:flex;flex-direction:column;overflow:auto;background:#101a2e}
+.rackTitle{flex:none;display:flex;align-items:center;gap:10px;padding:0 20px;height:62px;border-bottom:1px solid var(--outline);color:var(--tone)}
+.rackTitle h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rackSection{flex:1;display:flex;flex-direction:column;gap:15px;padding:18px 23px}
+.rack h3{font-size:15px}
+.plotLabel{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.plotLabel:before{content:'';background:var(--tone);opacity:.5;border-radius:2px;height:9px;width:9px}
+.response{background:#0a1223;min-height:122px;flex:1;max-height:350px;border:1px solid #27364f;border-radius:9px;overflow:hidden;position:relative}
+#curve{position:absolute;inset:0;width:100%;height:100%}
+.rackDials,.rackFloor{display:flex;align-items:center;justify-content:space-evenly}
+.rackDials .dial,.rackFloor .dial{margin:0;gap:9px;width:auto}
+.rackDials .dial span{white-space:nowrap}
+.rackFloor{border-top:1px solid var(--outline);min-height:160px;gap:1px;background:var(--outline)}
+.rackFloor>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:11px;padding:17px 9px;background:#111b30}
+.rackFloor small{font-size:11.5px}
+.rackFloor .dial span{display:none}
+@media(min-width:1660px){:root{--side:372px;--head:216px}.strip{flex-basis:142px}.rack{flex-basis:min(51%,720px)}#bar{height:auto}#app[data-view=mix] #desk{grid-template-rows:63px minmax(0,1fr)}.rackFloor>div{padding:24px 0}.scene{height:195px}.suggest{height:44px}.asideMain h4{margin-top:24px}.seamHint{margin-top:20px}.rackSection{padding:28px 30px}.knob{--size:62px}}
+@media(max-width:1350px){:root{--side:313px;--head:166px}header{padding-inline:16px;gap:6px}.logo img:nth-child(2){width:91px}.logo b{font-size:16px}#project b{max-width:115px}.postlink{margin-inline:2px}#status{display:none}.knob{--size:50px}.strip{flex-basis:113px}}
+@media(max-width:1170px){:root{--side:294px;--head:150px}header{gap:4px;padding-inline:12px}.postlink,.logo b,#connect span{display:none}#workspaceModes button{padding-inline:10px}header .divider{margin-inline:4px}#now b,#now small{max-width:90px}.overview{min-width:65px}#songRail{gap:12px}.dial .knob{--size:44px}.strip{flex-basis:108px}.strip.bus{flex-basis:110px}.guard{gap:4px}.guard label{font-size:11px}.rack{flex-basis:47%;min-width:308px}.rackSection{padding:12px}.rackDials .dial span{font-size:11px}.strip .stripSelect{padding-inline:5px;font-size:13px}.seamHint{padding-inline:9px}.interval{font-size:10px!important}}
+@media(max-height:825px){
+ #app{grid-template-rows:62px minmax(0,1fr) 74px}
+ #app[data-view=mix] #desk{grid-template-rows:49px minmax(0,1fr)}
+ #play{height:46px;width:46px}.scene{height:111px}.scene.compact{height:58px}
+ .laneTitle{gap:8px}.laneTitle .interval{margin-top:-3px}
+ .asideMain h3{font-size:16px;margin-top:13px}.asideMain h4{margin:12px 0 4px}.asideMain p{margin-bottom:10px}.asideMain .switch button{height:27px}
+ .suggest{height:31px}.seamHint{margin-top:9px;padding-block:6px;min-height:48px}.seamHint small{font-size:11px}
+ .trimSpace{height:97px}.strip{padding:12px 9px}.strip .switches,.guard{margin-top:9px}.knob,.trimSpace .knob{--size:44px}
+ .rackTitle{height:46px}.rackSection{padding:12px 15px;gap:12px}.rackFloor{min-height:126px}.rackFloor>div{padding:10px 5px;gap:7px}.rackDials .dial{gap:7px}
+ .change{padding:6px 0}.trackGroup{padding-top:9px}.decision{padding:5px 15px 10px}
+}
+@media(max-width:940px){#workspaceModes button{padding-inline:9px}#workspaceModes button svg,.overview,header .history{display:none}.laneTitle{padding-inline:12px}#connect{display:flex}#project{padding-inline:3px}.strip{flex-basis:122px}}
+@media(max-width:760px){
+ :root{--head:112px}.logo img:first-child{height:29px}#workspaceModes button svg{display:block}#workspaceModes button span,.long,#songRail,.interval,#mixerActions span,.postlink,header .divider{display:none}
+ header{padding-inline:9px;gap:3px}#workspaceModes button{padding-inline:7px}#project b{max-width:19vw}
+ #bar{gap:0;padding-inline:5px}#bar #editActions,#bar #zoomActions{gap:0}#mixerActions{gap:0}#mixerActions button{font-size:10px;padding-inline:4px}
+ #app{grid-template-rows:56px minmax(0,1fr) 66px}#play{height:41px;width:41px}
+ .bankWrap{min-width:350px}.rack{min-width:322px}.strip{flex-basis:118px}.clip.selected .clipCap b:after{display:none}
+}
+@media(max-width:540px){:root{--head:91px}#project b{max-width:18vw}header [data-act=export] svg,header [data-act=import]{display:none}.laneTitle{padding:0 6px}.laneTitle .num{display:none}#bar #workspaceTitle{display:none}.trimSpace{height:98px}#workspaceModes button{height:27px}.seamHint{display:none}.clipCap{padding-inline:5px}}
+
+
+.overview input[type=range]{height:100%}
+.asideMain{padding-bottom:3px}
+@media(min-width:941px) and (max-height:760px){
+ .asideMain .suggest{height:29px}
+ .asideMain h4{margin:9px 0 3px}
+ .asideMain h3{margin-top:10px}
+ .asideMain p{margin:4px 0 8px}
+ .seamHint{margin-top:7px}
+ .scene:not(.compact){height:104px}
+}
+#curve{touch-action:none}

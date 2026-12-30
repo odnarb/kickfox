@@ -1,0 +1,179 @@
+// The working edit is the only object that can be saved or rendered. Auditions are separate.
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s))
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const icon=(name,size=17)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+ICONS[name]+'</svg>'
+const btn=(action,glyph,label,cls='',title='',extra='')=>'<button data-act="'+action+'" class="'+cls+'" title="'+esc(title||label)+'" aria-label="'+esc(title||label)+'" '+extra+'>'+(glyph?icon(glyph):'')+esc(label)+'</button>'
+const id=()=>crypto.randomUUID(), copy=x=>structuredClone(x), clamp=(x,l,h)=>Math.max(l,Math.min(h,x)), rnd=n=>Math.round(n*1000)/1000
+const z=n=>String(n).padStart(2,'0')
+function fmt(time,frac=2){const s=Math.round(Math.max(0,time||0)*10**frac)/10**frac;return z(Math.floor(s/60))+':'+(s%60).toFixed(frac).padStart(frac?3+frac:2,'0')}
+function readTime(s){
+  const a=s.trim().split(':')
+  if(a.length>2||!a.every(k=>/^\d+(\.\d+)?$/.test(k))||a.length===2&&Number(a[1])>=60)throw Error('Use seconds or minutes and seconds, like 0:17.50.')
+  return Number(a.pop())+Number(a.pop()||0)*60
+}
+const db=n=>n>0?20*Math.log10(n):-120
+const dbText=n=>(n>0?'+':'')+n.toFixed(1)+' dB'
+const end=t=>t.start+t.out-t.in, span=t=>t.out-t.in
+const palette=['#61dbc9','#b09cfe','#ffb782','#8eb7ff','#f18eb6','#c3dd7d']
+let toastTimer
+function tip(text){const t=$('#toast'); t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
+const dialog=$('#dialog')
+function modal(title,html,wide=false){
+  dialog.className=wide?'wide':''
+  dialog.innerHTML='<div class="dlgHead row"><h2 id="dialogtitle">'+esc(title)+'</h2><div class="grow"></div>'+btn('close','x','','','Close dialog')+'</div><div class="dlgBody">'+html+'<p role="alert" id="error" hidden></p></div>'
+  if(!dialog.open)dialog.showModal()
+  const f=dialog.querySelector('[autofocus]'); if(f)f.focus()
+}
+function error(e){const message=e?.message||String(e);if(dialog.open&&$('#error')){$('#error').textContent=message;$('#error').hidden=false}else tip(message)}
+const engine=new KFAudio()
+let media=new Map(),project,mix,selection,range,loop=false,snap=true,zoom=1,viewStart=0,inspector='mixer',historyBack=[],historyAhead=[],reference=0,listenA=false,proposal=null,ready=false,dirty=false,drag=null
+let agentMode='quick',request='',pasteContext=null,assistantError='',api={mp3:false,models:[]},agentAbort=null
+function desktopToken(){
+  if(location.hostname!=='127.0.0.1')return ''
+  const key=location.hash.slice(1)
+  try{
+    if(key){sessionStorage.setItem('kf-session',key);history.replaceState(null,'',location.pathname)}
+    return key||sessionStorage.getItem('kf-session')||''
+  }catch{return key}
+}
+const token=desktopToken()
+// Isolated offline design frames never read, save or clear a musician's draft.
+const designView=location.protocol==='file:'&&new URLSearchParams(location.search).get('spec')||''
+async function bridge(path,options={}){
+  if(!token)throw Error('Use the desktop launcher for this feature.')
+  const r=await fetch('/api/'+path,{...options,headers:{'X-Kickfox-Token':token,...options.headers}})
+  if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Desktop helper is unavailable.')
+  return r
+}
+function channel(){return mix.tracks.find(t=>t.id===selection)}
+function audible(){
+  if(!proposal)return listenA?project.versions[reference].mix:mix
+  const m=listenA?mix:proposal.mix
+  const both=proposal.measurement
+  if(!proposal.match||!both)return m
+  const floor=Math.min(both.a.lufs,both.b.lufs)
+  return {...m,monitor:floor-(listenA?both.a.lufs:both.b.lufs)}
+}
+function dur(m=audible()){return engine.duration(m)||0}
+function live(){return loop&&range[1]>range[0]&&range[1]<=dur()+1e-5?range.slice():null}
+function frozen(){return !!proposal||listenA}
+function canEdit(){
+  if(proposal)throw Error('Keep or discard the preview before editing.')
+  if(listenA)throw Error('Switch to B to edit the working mix.')
+}
+function normalize(){
+  if(!channel())selection=mix.tracks[0]?.id||''
+  const d=dur()
+  if(!range||range[1]>d+.0001||range[0]>=range[1])range=[0,d]
+  if(!d)loop=false
+  viewStart=clamp(viewStart,0,Math.max(0,d-d/zoom))
+}
+function redraw(){
+  if(!ready)return
+  normalize()
+  drawTop()
+  if(workspace==='mix')drawConsole()
+  else{drawTime();drawInspector()}
+  drawAside();drawFoot();drawOverview();updateHead()
+}
+function sync(){normalize();engine.update(audible(),live());redraw()}
+function commit(title,next,sel=selection){
+  canEdit()
+  if(JSON.stringify(mix)===JSON.stringify(next))return
+  historyBack.push({title,mix,selection}); if(historyBack.length>100)historyBack.shift()
+  mix=next;advanceRevision();selection=sel;historyAhead=[];if(!dur())engine.pause()
+  sync();saveSoon()
+}
+function edit(title,fn,sel){const n=copy(mix);fn(n,n.tracks.find(t=>t.id===selection));commit(title,n,sel)}
+function historyMove(undo){
+  canEdit()
+  const src=undo?historyBack:historyAhead,dst=undo?historyAhead:historyBack
+  if(!src.length)return
+  const back=src.pop();dst.push({title:back.title,mix,selection});mix=back.mix;advanceRevision();selection=back.selection
+  if(!dur())engine.pause()
+  sync();saveSoon();tip((undo?'Undid ':'Redid ')+back.title)
+}
+function selectTrack(k){
+  if(frozen())return
+  selection=k;$$('.lane,.clip').forEach(el=>el.classList.toggle('selected',el.dataset.track===k))
+  if(workspace==='mix')drawConsole();else drawInspector();drawAside();drawTop()
+}
+function zoomTo(factor,anchor=engine.position){
+  const d=dur(),relative=clamp((anchor-viewStart)/(d/zoom||1),0,1)
+  zoom=clamp(factor,1,Math.max(1,Math.min(128,d/.3)));viewStart=anchor-relative*d/zoom;normalize()
+  drawTime();drawTop();updateHead()
+}
+function seek(s,allowOutside=true){
+  if(!dur())return
+  const a=clamp(s,0,dur())
+  if(allowOutside&&loop&&(a<range[0]||a>=range[1])){loop=false;engine.update(audible(),null);redraw()}
+  engine.seek(a);updateHead()
+}
+async function play(force=false){
+  if(!dur())return tip('Import audio to start mixing.')
+  if(engine.playing&&!force){engine.pause();updateHead();return}
+  const r=live();let p=engine.position
+  if(r&&(p<r[0]||p>=r[1]-.00001))p=r[0]
+  else if(p>=dur()-.00001)p=0
+  await engine.play(audible(),p,r);updateHead()
+}
+function toggleLoop(){
+  if(!dur())return
+  loop=!loop
+  if(loop&&(engine.position<range[0]||engine.position>=range[1]))engine.seek(range[0])
+  sync()
+}
+function proposalStart(p,autoplay=true){
+  canEdit();assistantError='';pasteContext=null
+  proposal={...p,edits:diffEdits(p.mix),before:{range:[...range],loop,position:engine.position,playing:engine.playing}}
+  $('#app').classList.remove('hiddenPanel');if(matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
+  if(p.focus&&p.focus[1]-p.focus[0]>.01){range=p.focus.slice();loop=true;zoom=1;viewStart=0}
+  engine.update(audible(),live());if(p.focus)engine.seek(range[0])
+  redraw();if(autoplay)play(true).catch(error)
+}
+function proposalFinish(keep){
+  const prev=proposal;if(!prev)return
+  proposal=null;listenA=false;request='';$('#app').classList.remove('mobilePanel')
+  if(keep){rememberPass(prev);commit(prev.title,prev.mix);tip('Applied '+prev.title+' · Ctrl Z to undo')}
+  else{
+    range=prev.before.range;loop=prev.before.loop
+    if(!prev.before.playing)engine.pause()
+    sync();engine.seek(prev.before.position);tip('Preview discarded. Working mix unchanged.')
+  }
+}
+function compare(a){if(incoming)return tip('Audition or dismiss the pending Codex mix first.');if(a===listenA||(!proposal&&!project.versions.length))return;listenA=a;sync()}
+function localPlan(q){try{proposalStart({...KFGuide.local(q,mix,selection),source:'Quick tools'})}catch(e){assistantError=e.message;drawAside()}}
+function freshSession(name,artist,tracks,demo=false){
+  const original={tracks,master:0,limit:false}
+  return {format:'kickfox-studio',schema:1,name,artist,demo,mix:original,versions:tracks.length?[{name:'Original',mix:copy(original)}]:[],exports:[],revision:1}
+}
+function record(name,mId,stats,inTime,outTime,start,ordinal){
+  return {id:id(),name,media:mId,start,in:inTime,out:outTime,fadeIn:0,fadeOut:0,gain:0,pan:0,low:0,mid:0,high:0,compress:0,space:0,mute:false,solo:false,color:ordinal%palette.length,stats}
+}
+function install(data,files,recovered=false){
+  if(ready)revokeLink();advanceRevision();
+  engine.pause();agentAbort?.abort();agentAbort=null;engine.buffers.clear();media=files
+  files.forEach((m,k)=>engine.buffers.set(k,m.buffer))
+  project=data;mix=data.mix;selection=data.selection||mix.tracks[0]?.id;reference=data.reference||0
+  mixerTrack=selection;curveDrag=drag=null
+  historyBack=[];historyAhead=[];liveEdit=null;knobDrag=null;proposal=null;listenA=false;assistantError='';request='';pasteContext=null;agentMode='quick';inspector='mixer'
+  range=data.range||[0,engine.duration(mix)];loop=!!data.loop;zoom=1;viewStart=0;ready=true
+  normalize();engine.update(mix,live());engine.seek(live()?.[0]||0)
+  dirty=recovered;redraw();statusText(recovered?'Recovered draft':data.demo?'Demo project':'In memory');dialog.close()
+}
+function statusText(s){$('#status').textContent=s}
+function measure(b){
+  let energy=0,peak=0
+  for(let k=0;k<b.numberOfChannels;k++){let a=b.getChannelData(k);for(let i=0;i<a.length;i++){const v=a[i];energy+=v*v;peak=Math.max(peak,Math.abs(v))}}
+  return {...KFMeter.bands(b),rms:rnd(db(Math.sqrt(energy/(b.length*b.numberOfChannels)))),peak:rnd(db(peak))}
+}
+function base64(bytes){let a='';for(let i=0;i<bytes.length;i+=24576)a+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));return a}
+function rawData(str){return Uint8Array.from(atob(str),x=>x.charCodeAt(0)).buffer}
+async function demo(){
+  const raw=rawData($('#music').textContent),buffer=await engine.decode(raw),stats=measure(buffer)
+  const a=record('Take A','fox',stats,9,27,0,0),b=record('Take B','fox',stats,26,44,17,1)
+  a.fadeIn=.18;b.fadeOut=1.25;a.gain=-1;b.gain=-1
+  const data=freshSession('Foxfire','Arc Relay',[a,b],true)
+  data.range=[14,21];data.loop=true
+  install(data,new Map([['fox',{name:'Foxfire.mp3',raw,buffer,stats}]]))
+}

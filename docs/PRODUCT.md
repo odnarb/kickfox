@@ -17,3 +17,7 @@ Kickfox is for a single listener who wants to find a song, continue a queue and 
 4. Verify migration, sleep and wake, headset controls, packaging, code signing and updates before distributing an installer.
 
 There is no desktop executable, hosted service, cloud library or account integration in 1.0.
+
+## Kickfox Studio
+
+The [original requirements and UX handoff](STUDIO.md) explored creating and finishing music. [Studio Milestone 1](../studio/README.md) implements the finishing workflow in a separate desktop browser editor. It keeps its own draft and portable projects. A rendered audio file and optional playlist backup are the handoff to the existing player. Listening on Android still requires manual confirmation.

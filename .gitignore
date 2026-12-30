@@ -8,6 +8,18 @@ credentials.json
 local.properties
 .work/
 .private/
+# Local handoffs and generated previews. The active sources are in studio/.
+docs/Kickfox-Studio/
+docs/Kickfox-Studio-Codex-Kit.zip
+docs/Kickfox-Studio-UI.html
+output/Kickfox-Studio-Designer-Kit.zip
+output/pdf/Kickfox-Studio-Design-Brief.pdf
+output/studio-m1/
+studio/Kickfox-Studio.html
+studio/.venv/
+studio/**/__pycache__/
+studio/.kickfox/
+*.kickfox
 src/spotify.json
 dist/
 builds/

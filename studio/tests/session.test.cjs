@@ -1,0 +1,193 @@
+// Real editor controls through to the unmodified Kickfox player import contract.
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const {readFile} = require('node:fs/promises')
+const {join} = require('node:path')
+const {pathToFileURL} = require('node:url')
+const {chromium} = require('playwright')
+const {describeFile} = require('../../src/filenames.ts')
+const {mergeLibrary} = require('../../src/backup.ts')
+
+async function open(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}, offline: true})
+  page.setDefaultTimeout(10000)
+  page.on('dialog', d => d.accept())
+  await page.goto(pathToFileURL(join(__dirname, '..', 'Kickfox-Studio.html')).href)
+  await page.waitForFunction(() => ready && !document.querySelector('#app').inert)
+  return page
+}
+
+async function download(page, selector) {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
+  assert.equal(await file.failure(), null)
+  return file
+}
+
+// Run when the existing Expo offline preview has been built. A fresh profile
+// isolates the test library from both Studio and the listener's own library.
+async function playInKickfox(browser, wav, bytes, json) {
+  const player = await browser.newPage({viewport: {width: 390, height: 844}, offline: true})
+  player.setDefaultTimeout(10000)
+  const click = name => player.getByRole('button', {name, exact: true}).first().click()
+  const choose = async (button, name, mimeType, buffer) => {
+    const [picker] = await Promise.all([player.waitForEvent('filechooser'), click(button)])
+    await picker.setFiles({name, mimeType, buffer})
+  }
+  const backup = JSON.parse(json)
+  await player.goto(pathToFileURL(process.env.KICKFOX_PLAYER_PATH).href)
+  await click('Open library')
+  await choose('Add audio files', wav.suggestedFilename(), 'audio/wav', bytes)
+  const play = 'Play ' + backup.tracks[0].title
+  await player.getByRole('button', {name: play, exact: true}).first().waitFor()
+  await click('Settings')
+  await choose('Restore backup', 'playlist.json', 'application/json', Buffer.from(json))
+  await player.getByText(/Added 1 playlist|Restored 1 playlist/).first().waitFor()
+  await player.reload()
+  await click('Open library')
+  await click('Playlist ' + backup.playlists[0].name)
+  await click(play)
+  await player.waitForFunction(() => {
+    const time = document.querySelector('[data-testid="seek"]')?.innerText || ''
+    return /^0:0[1-9]/.test(time) && time.includes('0:35')
+  }, null, {timeout: 10000})
+  await click('Pause')
+  console.log('Kickfox imported the render, restored the playlist and played the 35-second WAV offline')
+}
+
+async function checkPosition(page, perform) {
+  // Compare against the hardware clock, so this works even if the loop wraps.
+  const clock = () => page.evaluate(() => [engine.position, engine.ctx.currentTime])
+  const [start, t] = await clock()
+  await perform()
+  const [end, u] = await clock()
+  const drift = end - start - (u - t)
+  assert.ok(Math.abs(drift - Math.round(drift / 7) * 7) < .08, 'Playback jumped')
+  assert.deepEqual(await page.evaluate(() => [engine.playing, live()]), [true, [14, 21]])
+}
+
+test('Loop, A/B, fader and EQ stay on one transport and selected channel', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  const initial = await page.evaluate(() => mix)
+  assert.deepEqual(await page.evaluate(() => [engine.playing, engine.position, live()]), [false, 14, [14, 21]])
+  assert.deepEqual(await page.evaluate(() => mix.tracks.map(t => [t.start, end(t)])), [[0,18],[17,35]])
+  await page.getByText('Smooth the join', {exact: true}).click()
+  const blend = structuredClone(initial)
+  blend.tracks[0].fadeOut = blend.tracks[1].fadeIn = 1
+  assert.deepEqual(await page.evaluate(() => audible()), blend)
+  await page.waitForFunction(() => engine.position > 14.4)
+  for (const side of ['a','b','a','b']) {
+    await checkPosition(page, () => page.click('#compare [data-act=' + side + ']'))
+    assert.deepEqual(await page.evaluate(() => audible()), side === 'a' ? initial : blend)
+    assert.deepEqual(await page.evaluate(() => mix), initial)
+  }
+  await page.click('[data-act=keep]')
+  await page.keyboard.press('2')
+  await page.locator('.stripSelect').nth(1).click()
+  await page.locator('.strip [data-param=gain]').nth(1).press('ArrowDown')
+  const fader = await page.evaluate(() => mix)
+  assert.deepEqual(fader.tracks[0], blend.tracks[0])
+  assert.equal(fader.tracks[1].gain, -1.1)
+  const {x,y} = await page.locator('#curve').evaluate(c => {
+    const box = c.getBoundingClientRect(), mid = c.anchors[1]
+    return {x: box.x + mid.x, y: box.y + mid.y}
+  })
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x,y - 30, {steps: 5})
+  await page.mouse.up()
+  assert.ok(await page.evaluate(() => mix.tracks[1].mid > 0 && mix.tracks[0].mid === 0))
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await page.evaluate(() => mix), fader)
+  await checkPosition(page, () => page.keyboard.press('1'))
+  assert.equal(await page.locator('.lane.selected .name').innerText(), 'Take B')
+  await page.click('#compare [data-act=a]')
+  assert.deepEqual(await page.evaluate(() => audible()), initial)
+  await page.click('#compare [data-act=versions]')
+  await page.click('[data-act=versionSave]')
+  await page.keyboard.press('Escape')
+  assert.ok(await page.evaluate(() => listenA && reference === 1))
+  assert.ok(await page.evaluate(() => engine._plan.tracks[1].fi === 48000))
+  assert.deepEqual(await page.evaluate(() => audible()), fader)
+})
+
+test('Portable approved mix exports exact PCM, resolves in Kickfox and awaits human review', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  const initial = await page.evaluate(() => mix)
+  await page.click('[data-act=ai]')
+  await page.click('[data-act=demoPass]')
+  assert.ok(await page.isDisabled('header [data-act=export]'))
+  await page.click('[data-act=measureAB]')
+  await page.check('#match')
+  assert.ok(await page.evaluate(() => audible().monitor < 0))
+  const row = key => page.evaluate(key => proposal.edits.findIndex(e => e.key === key), key)
+  await page.uncheck('[data-edit="' + await row('low') + '"]')
+  await page.click('[data-act=fineTune][data-index="' + await row('high') + '"]')
+  await page.fill('#f-adjust', '-2.4')
+  await page.click('[data-act=tuneValue]')
+  assert.ok(await page.evaluate(() => !proposal.match && !proposal.measurement))
+  await page.click('[data-act=measureAB]')
+  await page.check('#match')
+  const preview = await page.evaluate(() => proposal.mix)
+  assert.equal(preview.tracks[0].low, initial.tracks[0].low)
+  assert.equal(preview.tracks[0].high, -2.4)
+  assert.deepEqual(await page.evaluate(() => mix), initial)
+  await page.click('[data-act=keep]')
+  await page.click('[data-act=stop]')
+  await page.click('[data-act=undo]')
+  assert.deepEqual(await page.evaluate(() => mix), initial)
+  await page.click('[data-act=redo]')
+  assert.deepEqual(await page.evaluate(() => mix), preview)
+
+  await page.locator('#inspect [data-param=high]').press('ArrowUp')
+  const approved = await page.evaluate(() => mix)
+  assert.equal(approved.tracks[0].high, -2.3)
+  await page.click('[data-act=quick]')
+  await page.click('[data-act=decisions]')
+  const changed = page.locator('.listrow').filter({hasText: 'Take A · High'})
+  assert.equal(await changed.locator('button').innerText(), 'Changed')
+  assert.ok(await changed.locator('button').isDisabled())
+  await page.keyboard.press('Escape')
+  await page.click('#compare [data-act=versions]')
+  await page.fill('#f-ver','Approved edit')
+  await page.click('[data-act=versionSave]')
+  await page.keyboard.press('Escape')
+  const file = await download(page, 'header [data-act=save]')
+
+  // A different browser context has no previous draft or file handles.
+  const restored = await open(browser)
+  await restored.click('#project')
+  await restored.setInputFiles('#openFile', await file.path())
+  await restored.waitForFunction(() => project.versions[1]?.name === 'Approved edit')
+  assert.deepEqual(await restored.evaluate(() => mix), approved)
+  assert.deepEqual(await restored.evaluate(() => live()), [14,21])
+  await restored.click('#compare [data-act=a]')
+  assert.ok(await restored.isDisabled('header [data-act=export]'))
+  await restored.click('#compare [data-act=b]')
+  await restored.click('header [data-act=export]')
+  await restored.fill('#f-artist', 'Arc Relay - Studio')
+  const wav = await download(restored, '[data-act=render]')
+  const bytes = await readFile(await wav.path())
+  assert.deepEqual([22,34].map(offset => bytes.readUInt16LE(offset)), [2,24])
+  assert.equal(bytes.readUInt32LE(24), 48000)
+  assert.equal(bytes.readUInt32LE(40) / 6, 1680000)
+  assert.equal(bytes.length, 44 + 1680000 * 6)
+  // Check the full output against the approved mix, including the seam and tails.
+  const expected = await page.evaluate(async () => {
+    const wav = engine.wav(await engine.render(mix))
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await wav.arrayBuffer())))
+  })
+  assert.deepEqual([...require('node:crypto').createHash('sha256').update(bytes).digest()], expected)
+  await restored.click('dialog [data-act=phone]')
+  const playlist = await download(restored, '[data-act=playlist]')
+  const json = await readFile(await playlist.path(), 'utf8')
+  const track = {id: 'imported-file', ...describeFile(wav.suggestedFilename())}
+  const merged = mergeLibrary(json, [track], [], new Set())
+  assert.equal(merged.matched, 1)
+  assert.deepEqual(merged.mixes[0].ids, [track.id])
+  if (process.env.KICKFOX_PLAYER_PATH) await playInKickfox(browser, wav, bytes, json)
+  assert.equal(await restored.evaluate(() => project.exports[0].checked), false)
+})

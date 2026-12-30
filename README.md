@@ -24,6 +24,10 @@ npm run android
 
 **Run in a browser** with `npm run web` or run `npm run preview:build` and open `dist/Kickfox.html` offline. On a wide display the library sits beside the player. With the page focused, Space toggles playback, Left/Right seek ten seconds, Shift+Left/Right change tracks, Up/Down adjust volume and M toggles mute. A packaged desktop application is planned.
 
+## Kickfox Studio
+
+[Studio](studio/README.md) is a separate desktop editor for arranging takes, mixing stems and exporting a song for Kickfox. Run `python studio/build.py`, then open `studio/Kickfox-Studio.html` in desktop Chromium. The offline editor includes the Foxfire demo. No AI connection or player update is required.
+
 ## Your music and privacy
 
 Native imports are private app copies. Android system backup is disabled. The browser uses IndexedDB and warns if imports are temporary. Clearing site data, uninstalling or changing the browser or local HTML path can make those copies unavailable. Keep the original files.

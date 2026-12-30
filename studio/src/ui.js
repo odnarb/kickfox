@@ -1,0 +1,265 @@
+function clipSave(){
+  const t=copy(channel()),title=getField('clip')
+  if(!title)throw Error('Enter a clip name.')
+  for(let k of ['start','in','out','fadeIn','fadeOut']){
+    const value=getField(k)
+    if(!value||!Number.isFinite(+value)||+value<0)throw Error('Clip times must be positive or zero.')
+    if(rnd(t[k])!==+value)t[k]=+value
+  }
+  const total=engine.buffers.get(t.media).duration
+  if(t.in+.01>t.out||t.out>total||end(t)>1200)throw Error('Source out must follow source in and stay within '+rnd(total)+' s. Keep the song under 20 minutes.')
+  if(t.fadeIn+t.fadeOut>span(t)+.000001)throw Error('Fades must fit inside the clip.')
+  t.name=title;edit('clip settings',(_,x)=>Object.assign(x,t))
+}
+function split(){
+  const p=engine.position,t=channel()
+  if(!t||p<t.start+.01||p>end(t)-.01)throw Error('Place the playhead inside the selected clip.')
+  if(mix.tracks.length>=64)throw Error('Use up to 64 clips per song.')
+  if(p<t.start+t.fadeIn||p>end(t)-t.fadeOut)throw Error('Move outside the fade before splitting.')
+  const key=id()
+  edit('split '+t.name,(n,a)=>{
+    const b={...a,start:p,in:a.in+p-a.start,id:key,fadeIn:0,name:(a.name.slice(0,500)+' · 2')}
+    a.out=b.in;a.fadeOut=0;n.tracks.splice(n.tracks.indexOf(a)+1,0,b)
+  },key)
+}
+function help(){
+  modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],['Esc','Cancel drag, dialog or preview']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. AI engineer accepts a model reply or connects through the optional local launcher. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
+}
+async function output(){
+  modal('Audio output','<label>Playback device<select id="sink"><option value="">System default</option></select></label><p id="sinkHint">The default follows your system sound settings.</p><div class="actions">'+btn('help','keyboard','Help and shortcuts','line')+btn('sink','check','Done','primary')+'</div>')
+  if(!navigator.mediaDevices?.enumerateDevices||typeof engine.ctx.setSinkId!=='function'){$('#sink').disabled=true;$('#sinkHint').textContent='Use your system sound settings in this browser.';return}
+  const list=await navigator.mediaDevices.enumerateDevices()
+  if(!$('#sink'))return
+  list.filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='default').forEach((d,i)=>$('#sink').append(new Option(d.label||'Output '+(i+1),d.deviceId)))
+  $('#sink').value=engine.ctx.sinkId||''
+}
+function fixOrder(idx){
+  const rows=$$('#dialog .listrow')
+  if(!idx)return
+  const [item]=importBatch.splice(idx,1);importBatch.splice(idx-1,0,item)
+  rows[idx-1].before(rows[idx])
+  $$('#dialog .listrow').forEach((r,i)=>r.querySelectorAll('[data-index]').forEach(b=>b.dataset.index=i))
+}
+async function act(b){
+  const op=b.dataset.act,i=+b.dataset.index,k=b.closest('[data-track]')?.dataset.track
+  if(!ready&&!['recover','originalDemo','close'].includes(op))return
+  switch(op){
+    case 'close':dialog.close();break
+    case 'project':projectMenu();break
+    case 'rename':if(!getField('title'))throw Error('Give the song a name.');project.name=getField('title');project.artist=getField('artist');dialog.close();redraw();saveSoon();break
+    case 'open':$('#openFile').click();break
+    case 'new':await replaceSession(()=>install(freshSession('Untitled','',[]),new Map()));break
+    case 'demo':await replaceSession(demo);break
+    case 'save':saveFile();if(dialog.open)dialog.close();break
+    case 'resetChannel':edit('channel processing',n=>{const t=n.tracks.find(t=>t.id===mixerTrack);Object.assign(t,{low:0,mid:0,high:0,compress:0,space:0})});break
+    case 'workspace':setWorkspace(b.dataset.view);break
+    case 'connect':connectionDialog();break
+    case 'enableLink':await enableLink();break
+    case 'disableLink':await revokeLink();connectionDialog();break
+    case 'auditionOffer':auditionOffer();break
+    case 'dismissOffer':dismissOffer();break
+    case 'soloClear':edit('clear solos',m=>m.tracks.forEach(t=>t.solo=false));break
+    case 'allUnmute':edit('unmute all',m=>m.tracks.forEach(t=>t.mute=false));break
+    case 'openChannel':selectMixer(k);break
+    case 'overlapListen':auditionOverlap();break
+    case 'addTrack':importAsTrack=true;$('#importFiles').click();break
+    case 'import':importAsTrack=false;$('#importFiles').click();break
+    case 'auditionFile':stopFile();await engine.ctx.resume();auditionSource=engine.ctx.createBufferSource();auditionSource.buffer=importBatch[i].buffer;auditionSource.connect(engine.ctx.destination);auditionSource.start(0,0,6);tip('Auditioning the first six seconds');break
+    case 'orderUp':fixOrder(i);break
+    case 'place':place();break
+    case 'export':exportDialog();break
+    case 'render':await renderFile();break
+    case 'phone':phone(i);break
+    case 'playlist':{
+      const x=project.exports[i],key='studio-'+id()
+      const content={format:'personal-music-library',version:1,exportedAt:new Date().toISOString(),tracks:[{id:key,title:x.title,artist:x.artist}],playlists:[{name:(project.name+' · Studio').slice(0,50).trim(),ids:[key]}],favorites:[]}
+      download(new Blob([JSON.stringify(content)],{type:'application/json'}),'Kickfox-Playlist.json');break
+    }
+    case 'confirmPhone':project.exports[i].checked=true;saveSoon();dialog.close();tip('Listening check recorded for this export.');break
+    case 'versions':versions();break
+    case 'decisions':revisit();break
+    case 'toggleOne':toggleOne(i);break
+    case 'versionSave':saveVersion();break
+    case 'useRef':reference=i;dialog.close();listenA=true;sync();break
+    case 'resume':{
+      const v=project.versions[i];dialog.close();listenA=false;sync();commit('restore '+v.name,copy(v.mix));break
+    }
+    case 'help':help();break
+    case 'settings':await output();break
+    case 'sink':if(!$('#sink').disabled&&$('#sink').value!==engine.ctx.sinkId){engine.pause();await engine.ctx.setSinkId($('#sink').value)}dialog.close();break
+    case 'play':await play();break
+    case 'start':seek(0);break
+    case 'stop':engine.pause();seek(live()?.[0]||0);break
+    case 'time':modal('Go to time',field('Minutes and seconds','time',fmt(engine.position),false,'autofocus')+'<p>End of song · '+fmt(dur())+'</p><div class="actions">'+btn('seek','','Go','primary')+'</div>');$('#f-time').select();break
+    case 'seek':seek(readTime(getField('time')));dialog.close();break
+    case 'range':modal('Loop selection','<div class="two">'+field('Start','from',fmt(range[0]),false,'autofocus')+field('End','to',fmt(range[1]))+'</div><p>Enter seconds or a time like 0:17.50. Drag across the ruler to set a range.</p><div class="actions">'+btn('whole','','Full song','line')+btn('rangeSet','repeat-2','Loop selection','primary')+'</div>');break
+    case 'whole':range=[0,dur()];loop=false;sync();dialog.close();break
+    case 'rangeSet':{
+      const start=readTime(getField('from')),stop=readTime(getField('to'))
+      if(stop<=start+.009||stop>dur()+.005||start>=dur())throw Error('Choose a range inside the song.')
+      range=[start,Math.min(stop,dur())];loop=true;sync();engine.seek(start);dialog.close();break
+    }
+    case 'loop':toggleLoop();break
+    case 'zoomout':zoomTo(zoom/2);break
+    case 'zoomin':zoomTo(zoom*2);break
+    case 'fit':zoomTo(1);break
+    case 'snap':snap=!snap;drawTop();tip(snap?'Snap to 100 ms':'Free movement');break
+    case 'undo':historyMove(true);break
+    case 'redo':historyMove(false);break
+    case 'select':selectTrack(k);break
+    case 'mute':case 'solo':edit(op+' track',n=>{const track=n.tracks.find(t=>t.id===k);track[op]=!track[op]});break
+    case 'split':split();break
+    case 'dup':{
+      if(mix.tracks.length>=64||end(channel())+span(channel())>1200)throw Error('Use up to 64 clips and 20 minutes.')
+      const key=id();edit('duplicate clip',(n,t)=>n.tracks.splice(n.tracks.indexOf(t)+1,0,{...t,name:(t.name+' copy').slice(0,512),id:key,start:end(t)}),key);break
+    }
+    case 'delete':edit('remove '+channel().name,n=>n.tracks=n.tracks.filter(t=>t.id!==selection));break
+    case 'panel':if(matchMedia('(max-width:940px)').matches)$('#app').classList.toggle('mobilePanel');else $('#app').classList.toggle('hiddenPanel');break
+    case 'tab':inspector=b.dataset.tab;drawInspector();break
+    case 'clipSave':clipSave();break
+    case 'reset':edit('reset '+inspector,(n,t)=>{
+      if(inspector==='master'){n.master=0;n.limit=false}
+      else if(inspector==='clip'){t.fadeIn=t.fadeOut=0}
+      else Object.assign(t,{low:0,mid:0,high:0,pan:0,gain:0,compress:0,space:0})
+    });break
+    case 'analyze':{
+      const panel=$('#analysis');panel.textContent='Measuring…';b.disabled=true
+      try{const stats=KFMeter.loudness(await engine.render(copy(audible())));panel.textContent=(stats.lufs==null?'No loudness reading':stats.lufs.toFixed(1)+' LUFS')+' · '+stats.peak.toFixed(1)+' dBFS peak'}
+      finally{b.disabled=false}break
+    }
+    case 'a':compare(true);break
+    case 'b':compare(false);break
+    case 'quick':case 'ai':agentMode=op;assistantError='';drawAside();break
+    case 'demoPass':foxfirePass();break
+    case 'fineTune':fineTune(i);break
+    case 'resetValue':$('#f-adjust').value=proposal.edits[i].suggested;break
+    case 'tuneValue':setTune(i);break
+    case 'reviewScope':{
+      if(loop){loop=false;sync();engine.seek(0)}
+      else {if(proposal.focus)range=proposal.focus.slice();loop=true;sync();engine.seek(range[0])}
+      if(!engine.playing)await play();break
+    }
+    case 'automix':localPlan('Mix the session');break
+    case 'suggest':localPlan(b.dataset.q);break
+    case 'keep':proposalFinish(true);break
+    case 'reject':proposalFinish(false);break
+    case 'measureAB':await measureAB();break
+    case 'send':await sendRequest();break
+    case 'cancelAI':agentAbort?.abort();agentAbort=null;drawAside();break
+    case 'fillSession':request='Mix and master the whole session. Balance levels, blend the joins and adjust EQ, compression and stereo space where needed. Preserve dynamics.';$('#request').value=request;$('#request').focus();break
+    case 'parse':{
+      if(pasteContext!==JSON.stringify(mix))throw Error('Mix changed. Copy a new request before previewing edits.')
+      proposalStart({...KFGuide.parse(typedReply,mix,selection),source:'Pasted AI edits'});break
+    }
+  }
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]')
+  if(!b||b.disabled)return
+  e.preventDefault()
+  const owner=b.closest('#aside,#compare,#inspect,#console,#bar,#timeline')
+  const hadFocus=b===document.activeElement,track=b.closest('[data-track]')?.dataset.track
+  const attrs=['act','tab','index','q'].filter(k=>b.dataset[k]!=null).map(k=>'[data-'+k+'="'+CSS.escape(b.dataset[k])+'"]').join('')
+  act(b).then(()=>{
+    if(!owner||!hadFocus||b.isConnected||dialog.open||document.activeElement!==document.body)return
+    const scope=track?owner.querySelector('[data-track="'+CSS.escape(track)+'"]'):owner
+    scope?.querySelector('button'+attrs)?.focus({preventScroll:true})
+  }).catch(error)
+})
+document.addEventListener('submit',e=>e.preventDefault())
+document.addEventListener('input',e=>{
+  if(e.target.id==='request')request=e.target.value
+  if(e.target.id==='reply')typedReply=e.target.value
+  if(e.target.id==='aiModel')aiModel=e.target.value
+})
+document.addEventListener('change',e=>{
+  if(e.target.dataset.edit!=null){
+    const i=+e.target.dataset.edit
+    revise(i,e.target.checked)
+    $('#aside [data-edit="'+i+'"]')?.focus({preventScroll:true})
+  }
+  if(e.target.id==='match'){proposal.match=e.target.checked;sync();$('#match')?.focus({preventScroll:true})}
+})
+function press(action){
+  const b=$('button[data-act="'+action+'"]:not([disabled])')
+  if(b)b.click()
+}
+window.addEventListener('keydown',e=>{
+  const meta=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
+  if(dialog.open){
+    if(k==='enter'&&e.target.tagName==='INPUT'){e.preventDefault();dialog.querySelector('.primary,button[data-act="rename"]')?.click()}
+    return
+  }
+  if(k==='escape'){
+    if(drag)endDrag(true)
+    else if(knobDrag||curveDrag){knobDrag=curveDrag=liveEdit=null;sync()}
+    else if(proposal)proposalFinish(false)
+    else $('#app').classList.remove('mobilePanel')
+    return
+  }
+  if(!ready)return
+  // A dial or fader keeps focus after a drag. Workspace shortcuts should
+  // still work there, while text and numeric editors keep ordinary typing.
+  const control=e.target.matches('input[type=range],input[type=checkbox]')
+  if(!meta&&!e.altKey&&['1','2'].includes(k)&&(control||!e.target.matches('input,select,textarea,[contenteditable]'))){
+    setWorkspace(k==='1'?'arrange':'mix');return
+  }
+  if(meta&&['z','y','s'].includes(k)&&control){
+    e.preventDefault();if(!e.repeat)press(k==='s'?'save':k==='y'||e.shiftKey?'redo':'undo');return
+  }
+  if(e.target.matches('input,select,textarea,[contenteditable]')){
+    if(k==='enter'&&e.target.id==='request'&&!e.shiftKey){e.preventDefault();press('send')}
+    if(k==='enter'&&e.target.closest('.clipFields'))press('clipSave')
+    return
+  }
+  if(e.key==='Enter'&&e.target.classList.contains('clip')&&!frozen()){selectTrack(e.target.dataset.track);return}
+  if(e.altKey)return
+  if(!meta&&k===' '&&e.target.matches('button:focus-visible')&&e.target.id!=='play'&&e.target!==document.body)return
+  const action=meta?({s:'save',z:e.shiftKey?'redo':'undo',y:'redo',d:'dup'}[k]):({' ':'play',home:'start',l:'loop',s:'split',delete:'delete',backspace:'delete',f:'fit','=':'zoomin','+':'zoomin','-':'zoomout',a:'a',b:'b'}[k])
+  if(action){e.preventDefault();if(!e.repeat)press(action)}
+  else if(!meta&&['arrowleft','arrowright'].includes(k)){e.preventDefault();seek(engine.position+(k==='arrowleft'?-1:1))}
+})
+$('#importFiles').onchange=e=>{const files=[...e.target.files];e.target.value='';if(files.length)prepareImports(files).catch(error)}
+$('#openFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value=''
+  if(!f)return
+  try{
+    if(f.size>300*1024**2)throw Error('This preview supports project files up to 300 MB.')
+    if(dirty&&!confirm('Replace this draft with the saved project?'))return
+    const data=JSON.parse(await f.text());await openSnapshot(data);saveSoon();tip('Project reopened.')
+  }catch(e){error(e)}
+}
+let dragLevels=0
+window.addEventListener('dragenter',e=>{if(e.dataTransfer.types.includes('Files')&&!dialog.open){dragLevels++;$('#dragCover').hidden=false}})
+window.addEventListener('dragleave',()=>{if(--dragLevels<=0){dragLevels=0;$('#dragCover').hidden=true}})
+window.addEventListener('dragover',e=>e.preventDefault())
+window.addEventListener('drop',e=>{
+  e.preventDefault();dragLevels=0;$('#dragCover').hidden=true
+  if(ready&&e.dataTransfer.files.length&&!dialog.open){importAsTrack=false;prepareImports(e.dataTransfer.files).catch(error)}
+})
+navigator.mediaDevices?.addEventListener('devicechange',()=>{if(engine.playing){engine.pause();tip('Audio devices changed. Check the output before resuming.')}})
+async function boot(){
+  $$('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
+  $('#app').inert=true
+  try{
+    let o;try{o=await draft('get')}catch{}
+    if(o){try{await openSnapshot(o)}catch(e){await demo();tip('Draft could not be opened. Try a saved project file.')}}
+    else await demo()
+  }finally{$('#app').inert=false}
+  if(designView){
+    if(['mix','changes','codex'].includes(designView)){workspace='mix';mixerTrack=selection}
+    if(designView==='engineer'||designView==='codex')agentMode='ai'
+    if(designView==='clip')inspector='clip'
+    if(designView==='master')inspector='master'
+    if(designView==='blank')install(freshSession('Untitled','',[]),new Map())
+    if(designView==='engineer'&&matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
+    redraw()
+    if(designView==='changes')foxfirePass(false)
+    if(designView==='codex')connectionDialog()
+    if(designView==='export')exportDialog()
+    statusText('Review only')
+  }
+  initLink();requestAnimationFrame(animate)
+  if(token)try{api=await (await bridge('status')).json();if(!proposal&&agentMode==='ai')drawAside()}catch{tip('Desktop helper unavailable. Standalone tools are ready.')}
+}
+boot().catch(e=>{statusText('Could not open audio');error(e)})

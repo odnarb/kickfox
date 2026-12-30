@@ -1,0 +1,144 @@
+[
+  {
+    "name": "get_session",
+    "description": "Read the working mix revision, stable track IDs, selection, loop, timeline in seconds, settings and whole-source measurements in dBFS. Roles are hints inferred from labels.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "measure_mix",
+    "description": "Render the full working mix locally at a specific revision. Return integrated LUFS (null if unavailable), sample peak, RMS and bass, mid and treble RMS in dBFS. No audio leaves Studio.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:-]{1,128}$"
+        }
+      },
+      "required": [
+        "revision"
+      ]
+    }
+  },
+  {
+    "name": "propose_mix",
+    "description": "Stage a reversible preview for human review. Supply a fresh requestId and one absolute edit per affected stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Retry an identical request with the same ID. No playback or commit.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:-]{1,128}$"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:-]{1,128}$"
+        },
+        "edits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 65,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "track": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,80}$",
+                    "not": {
+                      "const": "master"
+                    }
+                  },
+                  "gain": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 12
+                  },
+                  "pan": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "low": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "mid": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "high": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "compress": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "space": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "fadeIn": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1200
+                  },
+                  "fadeOut": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1200
+                  }
+                },
+                "required": [
+                  "track"
+                ],
+                "minProperties": 2
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "track": {
+                    "const": "master"
+                  },
+                  "gain": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 12
+                  },
+                  "limit": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "track"
+                ],
+                "minProperties": 2
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "requestId",
+        "edits"
+      ]
+    }
+  }
+]
