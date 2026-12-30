@@ -1,6 +1,8 @@
 """Set up the Windows user's optional Codex connection, leaving song access off."""
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,9 +21,53 @@ NAME = "kickfox-studio"
 VERSION = "1.29.0"
 
 
+def fallback_bins():
+    # Explorer doesn't run the Git Bash startup script that activates nvm.
+    for variable, suffix in (("NVM_BIN", ""), ("NPM_CONFIG_PREFIX", ""),
+                             ("APPDATA", "npm"), ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin")):
+        value = os.environ.get(variable)
+        if value and Path(value).is_absolute():
+            yield Path(value) / suffix
+
+    home = Path.home() / ".nvm"
+    configured = Path(os.environ.get("NVM_DIR", ""))
+    roots = [configured, home] if configured.is_absolute() and configured != home else [home]
+    for root in roots:
+        versions = {}
+        for folder in (root / "versions" / "node").glob("v*"):
+            match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", folder.name)
+            if match:
+                versions[tuple(map(int, match.groups()))] = folder / "bin"
+        for version in sorted(versions, reverse=True):
+            yield versions[version]
+
+
+def find_codex():
+    cli = shutil.which("codex.exe") or shutil.which("codex.cmd")
+    if not cli:
+        cli = next((str(folder / name) for folder in fallback_bins()
+                    for name in ("codex.exe", "codex.cmd") if (folder / name).is_file()), None)
+    if not cli:
+        raise ValueError("Cannot find codex.exe or codex.cmd on PATH or in the Windows npm or NVM "
+                         "folders. Run 'where.exe codex' in Git Bash and start Connect-Codex.cmd "
+                         "from the shell where 'codex --version' works.")
+    if cli.lower().endswith(".cmd") and any(c in cli + str(ROOT) for c in "&|<>^%!"):
+        raise ValueError("Use codex.exe or a path without shell metacharacters for the .cmd launcher.")
+    return cli
+
+
+def codex_environment(cli):
+    # npm shims can invoke node by name. Only Codex needs this PATH change.
+    env = os.environ.copy()
+    folder = Path(cli).parent
+    if folder.is_absolute() and cli.lower().endswith(".cmd"):
+        env["PATH"] = str(folder) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def registered(cli):
     # A failed lookup must never be treated as permission to overwrite a server.
-    rows = json.loads(subprocess.check_output([cli, "mcp", "list", "--json"]))
+    rows = json.loads(subprocess.check_output([cli, "mcp", "list", "--json"], env=codex_environment(cli)))
     if not isinstance(rows, list) or any(not isinstance(r, dict) or not r.get("name") for r in rows):
         raise ValueError("Unexpected response from codex mcp list.")
     matches = [r for r in rows if r["name"] == NAME]
@@ -57,11 +103,8 @@ def setup():
         raise ValueError("Keep Kickfox-Studio.exe and its adjacent Kickfox-Studio.html together. From source, run python studio/build_windows.py.")
     if not SERVER.is_file():
         raise ValueError(f"Missing {SERVER}")
-    cli = shutil.which("codex.exe") or shutil.which("codex.cmd")
-    if not cli:
-        raise ValueError("Install the Windows Codex CLI and check 'codex --version'.")
-    if cli.lower().endswith(".cmd") and any(c in cli + str(ROOT) for c in "&|<>^%!"):
-        raise ValueError("Use codex.exe or a path without shell metacharacters for the .cmd launcher.")
+    cli = find_codex()
+    print(f"Using Codex CLI at {cli}", flush=True)
     add = not registered(cli)
     install = not installed()
     if install or add:
@@ -79,7 +122,8 @@ def setup():
             if not installed():
                 raise ValueError(f"Check Python 3.10+ and the MCP package in {ENV}.")
         if add and not registered(cli):
-            subprocess.run([cli, "mcp", "add", NAME, "--", str(PYTHON), "-I", "-B", str(SERVER)], check=True)
+            subprocess.run([cli, "mcp", "add", NAME, "--", str(PYTHON), "-I", "-B", str(SERVER)],
+                           env=codex_environment(cli), check=True)
         if not registered(cli):
             raise ValueError("Registration could not be verified. Check 'codex mcp get kickfox-studio'.")
     print("Codex registration verified. In Studio choose Connect Codex > Enable for this song.")

@@ -53,6 +53,8 @@ The bridge listens on `127.0.0.1`. Enabling creates a temporary grant in `%USERP
 
 Pairing ends on disconnect, project replacement, refresh, normal bridge shutdown, one hour of elapsed time or 90 seconds without an editor poll. A suspended session can lose access. Bring Studio forward and enable it again. After a 40-second timeout, check the panel before retrying. Send one command at a time.
 
+**Codex works in Git Bash but the launcher cannot find it.** Run `where.exe codex` in Git Bash and compare the results with the CLI path printed by **Connect-Codex.cmd**. The launcher checks PATH first, then Windows npm and standalone install folders, then NVM's versioned Node folders. When no Node version is active, it prefers the newest numbered NVM version with a Windows Codex launcher. It leaves your Windows PATH unchanged.
+
 If the tools are missing, run `codex mcp get kickfox-studio`. Check the absolute Python and server paths. If you moved the checkout and the entry points to the old copy, remove that registration with `codex mcp remove kickfox-studio`, then rerun **Connect-Codex.cmd**. Leave unrelated configurations alone. If Studio shows **Desktop kit required**, save the song and relaunch through the helper.
 
 ## Read-only connection check

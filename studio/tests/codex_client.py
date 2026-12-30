@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import threading
@@ -15,6 +14,7 @@ from unittest.mock import patch
 from playwright.async_api import async_playwright
 from mcp_browser import bridge, exercise
 from native.pack_editor import pack
+from setup_codex import codex_environment, find_codex
 
 
 class Codex:
@@ -75,9 +75,9 @@ class Codex:
 
 
 async def run():
-    cli = shutil.which("codex.exe") or shutil.which("codex.cmd")
-    if sys.platform != "win32" or not cli:
+    if sys.platform != "win32":
         raise SystemExit("This optional check needs the Windows Codex CLI.")
+    cli = find_codex()
     with tempfile.TemporaryDirectory() as path:
         home = Path(path)
         editor = home / "Kickfox-Studio.html"
@@ -92,7 +92,7 @@ async def run():
                 patch.object(bridge, "models", return_value=[]), bridge.StudioServer(0, page=editor) as studio:
             process = await asyncio.create_subprocess_exec(
                 cli, "app-server", "--listen", "stdio://", cwd=path,
-                env={**os.environ, "CODEX_HOME":path}, limit=4*1024*1024,
+                env={**codex_environment(cli), "CODEX_HOME":path}, limit=4*1024*1024,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL)
             threading.Thread(target=studio.serve_forever, daemon=True).start()
