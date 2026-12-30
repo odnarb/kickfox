@@ -1,10 +1,15 @@
-// The browser owns the current session. The optional local relay is disabled on open.
+// The Studio window owns the current session. The optional local relay is disabled on open.
 let linkEnabled=false,linkSeen=null,linkExpiry=0,linkTimer,linkGeneration=0,linkBusy=false
 const pageId=id()
 let mixRevision=id(),incoming=null,linkEvents=[]
 function advanceRevision(){
   mixRevision=id()
   if(incoming){incoming=null;tip('Working mix changed. Ask Codex for a fresh proposal.')}
+}
+function showEngineer(){
+  $('#app').classList.remove('hiddenPanel')
+  if(matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
+  drawAside()
 }
 const boundary=KFCommands.create({
   snapshot(){
@@ -15,9 +20,7 @@ const boundary=KFCommands.create({
   offer(p){
     if(!linkEnabled||incoming||proposal||listenA||agentAbort||liveEdit||drag||knobDrag||dialog.open||mixRevision!==p.revision)throw Error('Busy')
     incoming=p
-    $('#app').classList.remove('hiddenPanel')
-    if(matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
-    drawAside()
+    showEngineer()
     tip('Codex has a mix ready to review. Your audio is unchanged.')
   }
 })
@@ -26,11 +29,13 @@ function updateLink(){
   el.classList.toggle('online',linkEnabled)
   const label=linkEnabled?(linkSeen?'Codex active':'Codex enabled'):'Connect Codex'
   el.querySelector('span').textContent=label;el.setAttribute('aria-label',label);el.title=label
+  if($('#codexStatus'))$('#codexStatus').textContent=linkStatus()
   if($('#linkHealth')){
-    $('#linkHealth').textContent=linkEnabled?(linkSeen?'Last request at '+new Date(linkSeen).toLocaleTimeString():'Waiting for a request'):'Pairing off'
+    $('#linkHealth').textContent=linkEnabled?linkStatus():'Pairing off'
     if($('#events'))$('#events').innerHTML=linkEvents.slice(-5).reverse().map(e=>'<div>'+esc(e.title)+'<small>'+esc(e.time)+'</small></div>').join('')
   }
 }
+function linkStatus(){return linkSeen?'Last request at '+new Date(linkSeen).toLocaleTimeString():'Waiting for a request'}
 const labels={get_session:'Read session',measure_mix:'Measured mix',propose_mix:'Proposed mix'}
 async function linkRequest(action,data={},keepalive=false){
   const r=await bridge('mcp/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,pageId,...data}),keepalive})
@@ -89,7 +94,8 @@ async function enableLink(){
       await linkRequest('disable');return
     }
     linkEnabled=true;linkSeen=null;linkExpiry=result.expiresAt;agentMode='ai'
-    dialog.close();updateLink();drawAside();linkPoll(gen);tip('Codex enabled. Waiting for a request.')
+    assistantError=''
+    dialog.close();updateLink();showEngineer();linkPoll(gen);tip('Codex enabled. Waiting for a request.')
   }finally{linkBusy=false}
 }
 function initLink(){
@@ -100,7 +106,7 @@ function connectionDialog(){
   const state=linkEnabled?(linkSeen?'Codex active':'Codex enabled'):token?'Allow this session':'Desktop kit required'
   const info=linkEnabled?'Access ends at '+new Date(linkExpiry).toLocaleTimeString()+' or when this project closes.':
     token?'An MCP client running as your computer user can request the current song for up to an hour.':
-    'To connect Codex, save your project and launch Studio with Start-Studio.cmd. Register its local MCP server, then enable this song.'
+    'Save your project, close Studio and run Connect-Codex.cmd in the studio folder. Reopen the project and enable this song.'
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
   modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div><p>'+esc(info)+'</p>'+
     '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure the full mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+
@@ -109,8 +115,34 @@ function connectionDialog(){
     '<div class="actions">'+(token?btn('close','','Back','line'):'')+options+'</div></div>')
   updateLink()
 }
-function engineerContext(){
-  return linkEnabled?'<button class="connectionBanner" data-act="connect">'+icon('plug-zap')+'<span><b>Codex enabled</b><small>Ask in Codex to stage a mix here.</small></span>'+icon('chevron-right',14)+'</button>':''
+function codexPanel(overlap){
+  const disabled=mix.tracks.length?'':'disabled'
+  return '<button class="connectionBanner" data-act="connect">'+icon('plug-zap')+'<span><b>Codex enabled</b><small id="codexStatus">'+esc(linkStatus())+'</small></span>'+icon('chevron-right',14)+'</button>'+
+    '<h3>Direct the mix</h3><p>Copy your prompt and paste it into a local Codex chat. Review the proposed changes here before you listen.</p>'+
+    '<div class="suggestions">'+(overlap?btn('fillJoin','blend','Draft a crossfade','suggest'):'')+btn('fillSession','sparkles','Draft a full mix request','suggest','',disabled)+'</div></div>'+
+    '<div class="promptBox"><textarea aria-label="Mix instructions" rows="5" id="request" maxlength="1500" placeholder="Describe a change or leave blank for a full mix">'+esc(request)+'</textarea>'+
+    btn('send','clipboard-copy','Copy prompt for Codex','primary full','',disabled)+'<small>Copies your words and mix revision</small></div>'
+}
+async function copyCodexPrompt(){
+  const revision=mixRevision,gen=linkGeneration
+  const text=[
+    'Use only the kickfox-studio MCP tools. Stop if unavailable. Call get_session first.',
+    'Continue only if the revision is exactly '+revision+'. Stop and ask me for a fresh prompt if it differs or becomes stale.',
+    'Call measure_mix for that revision, then use propose_mix once for the same revision if the changes are supported. Leave other settings alone.',
+    'Use stable track IDs, absolute control values and a unique requestId. Reuse the ID only for an identical retry.',
+    'Report the measured loudness and peak, explain each proposed change and wait for my review. Do not play, apply, save or export.',
+    '',
+    request.trim()||'Mix the whole session. Balance levels and tone, smooth joins and preserve dynamics.'
+  ].join('\n')
+  try{
+    await navigator.clipboard.writeText(text)
+    tip('Prompt copied. Paste it into your local Codex chat.')
+  }catch{
+    if(gen!==linkGeneration||revision!==mixRevision||dialog.open||incoming||proposal)return
+    modal('Copy prompt for Codex','<p>Press Ctrl+C, close this dialog, then paste into your local Codex chat.</p>'+
+      '<textarea id="codexPrompt" aria-label="Codex prompt" readonly rows="10" autofocus>'+esc(text)+'</textarea>')
+    $('#codexPrompt').select()
+  }
 }
 function offerHTML(){
   const changes=diffEdits(incoming.mix)

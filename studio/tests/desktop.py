@@ -1,6 +1,6 @@
 """Desktop integration. Requires Playwright Chromium, ffmpeg and ffprobe.
 
-Run python tests/desktop.py after building the sibling HTML. Set CHROMIUM_PATH
+Run via studio/verify.py with its WebView2 fixture. Set CHROMIUM_PATH
 for a system browser. Both HTTP ports are temporary, with no live model needed.
 """
 import http.client
@@ -106,6 +106,7 @@ def exercise(page, server, backend, folder):
             route.abort()
 
     page.route("**/*", guard)
+    page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     page.goto(base + "/#" + server.token)
     expect(page.locator("#timeline .lane")).to_have_count(2, timeout=15000)
     get = page.evaluate
@@ -166,9 +167,9 @@ def exercise(page, server, backend, folder):
 
 
 def main():
-    assert bridge.HTML.is_file() and bridge.ffmpeg_path(), "Build the HTML and install FFmpeg first."
+    assert bridge.ffmpeg_path(), "Install FFmpeg first."
     with ThreadingHTTPServer(("127.0.0.1", 0), LocalModel) as backend, \
-            patch.object(bridge, "OLLAMA_PORT", backend.server_port), bridge.StudioServer(port=0) as studio:
+            patch.object(bridge, "OLLAMA_PORT", backend.server_port), bridge.StudioServer(port=0, page=Path(os.environ["KF_TEST_PAGE"])) as studio:
         backend.calls = []
         for server in [backend, studio]:
             threading.Thread(target=server.serve_forever, daemon=True).start()

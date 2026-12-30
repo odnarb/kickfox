@@ -1,16 +1,17 @@
-"""Rebuild Studio and run all Milestone 1 tests without registering any tools."""
+"""Exercise editor controls with a test host. Run build_windows.py for native DSP tests."""
 import argparse
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from build import build, ROOT
+import tempfile
+from native.pack_editor import pack, ROOT
 
 
 SUITES = (
-    "analysis", "engine", "bridge_test", "workflow", "desktop", "decisions",
-    "design", "frames", "mcp_test", "mcp_browser",
+    "analysis", "launcher_test", "setup_codex_test", "bridge_test", "workflow", "desktop", "decisions",
+    "design", "host_required", "mcp_test", "mcp_browser",
 )
 
 
@@ -34,9 +35,12 @@ if __name__ == "__main__":
         chrome = Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"
         if chrome.is_file():
             os.environ["CHROMIUM_PATH"] = str(chrome)
-    build()
-    tests = sorted(Path("tests") / p.name for p in (ROOT / "tests").glob("*.test.cjs"))
-    run("node", "--test", *tests)
-    for suite in SUITES:
-        run(sys.executable, Path("tests") / (suite + ".py"))
-    print("\nStudio acceptance passed. Physical listening and Android review are still pending.")
+    with tempfile.TemporaryDirectory(prefix="studio-fixture-") as folder:
+        page = Path(folder) / "Kickfox-Studio.html"
+        pack(page)
+        os.environ["KF_TEST_PAGE"] = str(page)
+        tests = sorted(Path("tests") / p.name for p in (ROOT / "tests").glob("*.test.cjs"))
+        run("node", "--test", *tests)
+        for suite in SUITES:
+            run(sys.executable, Path("tests") / (suite + ".py"))
+    print("\nEditor contracts passed with a simulated WebView2 host. Run build_windows.py for native audio tests.")

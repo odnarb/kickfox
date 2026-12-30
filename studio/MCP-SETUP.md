@@ -1,38 +1,31 @@
 # Connect Kickfox Studio to Codex on Windows
 
-Milestone 2 workstation setup. The [Milestone 1 tests](README.md#source-and-checks) run in isolation without registration.
+2026-12-30 | 6.3 Astra | Pro | Fast mode off
 
-Codex can inspect a mix, measure it and suggest changes. You decide when to listen, what to keep and what to export.
+Codex can inspect the working mix, measure it and stage changes. Studio keeps playback, approval and export in your hands.
 
-## Register once
+## Windows setup
 
-Build the Windows editor with `python studio/build_windows.py` or the standalone browser edition with `python studio/build.py`. Use a local Windows installation of the Codex CLI and Python 3.10 or newer. Run Studio and Codex under the same Windows account. Use Windows for both processes. Separate WSL or remote hosts cannot share the grant.
+Use the same Windows account for Studio and a local Windows Codex CLI. You need Python 3.10 or newer. A remote session or separate WSL home cannot read this pairing.
 
-Open PowerShell in the folder containing `Start-Studio.cmd`. Check the Python version before continuing. The commands create an isolated environment, download the tested MCP SDK and register the local server using absolute paths.
+1. Save any current draft as a portable `.kickfox` project and close Studio. From the repository root, run `python studio/build_windows.py`. This builds and tests the Windows app before staging its files together.
+2. Open **studio\Connect-Codex.cmd**. On the first run, review the proposed changes and enter **y** to proceed. The helper creates or reuses `studio\.venv`, installs `mcp==1.29.0` there if needed and registers `kickfox-studio` with your user’s Codex CLI. It checks the registration and stops if a conflicting entry exists. Registration alone grants no song access.
+3. Leave the helper console open. Studio launches in its normal native window. Open a **fresh local Codex chat** so it can discover the new registration. On later runs, **Connect-Codex.cmd** checks setup again. **Start-Studio.cmd** skips setup and starts the same bridge. Launching the executable alone opens the offline editor.
 
-```powershell
-py -3 --version
-codex --version
-py -3 -m venv .venv
-$python = (Resolve-Path ".\.venv\Scripts\python.exe").Path
-$server = (Resolve-Path ".\kickfox_mcp.py").Path
-& $python -m pip install "mcp==1.29.0"
-codex mcp add kickfox-studio -- $python $server
-codex mcp get kickfox-studio
-```
+## First listen with Foxfire
 
-Keep `bridge.py`, `kickfox_mcp.py`, `Kickfox-Studio.html` and `src\tools.json` in their original layout. Start a fresh local Codex session. Registration makes the tools discoverable. Each song still requires your permission.
+1. Save any work before choosing **Open Foxfire demo** from the project menu. Pause playback. Choose **Connect Codex → Enable for this song** and close any open dialogs.
+2. In **AI engineer**, choose **Draft a crossfade → Copy prompt for Codex**. Paste the prompt into the fresh local chat. It includes the working revision. If copying is blocked, press **Ctrl+C** in the fallback dialog and close it. You can also type a request directly in Codex.
 
-## Try the Foxfire demo
+   > Use only the kickfox-studio MCP tools. Read the session and measure that revision. If there are exactly two takes overlapping from 17 to 18 seconds, propose a one-second fade out on the first and a one-second fade in on the second. Leave everything else unchanged. Report the measured loudness and sample peak, then wait for me.
 
-1. Launch `Start-Studio.cmd` and leave its console open. Save any existing draft before choosing **Open Foxfire demo** from the project menu.
-2. Pause playback. Choose **Connect Codex → Enable for this song**. Close any open dialogs.
-3. Send this prompt in Codex.
+3. Look for the read, measurement and proposal in Studio’s connection panel. A proposal should arrive silently with exactly two edits. Choose **Dismiss** to leave it out or **Audition** to hear it in the 0:14–0:21 loop.
+4. Choose **Compare loudness** and **Match listening levels**. Switch between **A** and **B** without restarting. The level jump at 0:17 should disappear. A fresh demo measures about −16.46 LUFS before and −16.87 LUFS after the two fades. The timeline stays at 35 seconds.
+5. Choose **Discard** or **Keep mix**. **Ctrl+Z** undoes an accepted pass. To reverse just one control, use **Quick tools → Review mix decisions**. Choose **Disconnect** in the connection panel when finished.
 
-   > Use only the kickfox-studio MCP tools. Read the session and measure the working mix. If two takes overlap from 17 to 18 seconds, propose a one-second fade out on the first and a one-second fade in on the second. Leave everything else alone. Report the measured loudness and wait for my review.
+## Mix your own material
 
-4. In Studio, inspect the two edits. **Dismiss** leaves them out. **Audition** plays the join. Switch between **A** and **B**, then choose **Discard** or **Keep mix**. A kept proposal is one undo step.
-5. Open the Codex connection panel to check recent requests and choose **Disconnect**.
+Import sections in sequence or align stems. In **AI engineer** choose **Draft a full mix request** or write your own. For example, ask to soften the high frequencies while keeping the bass and master gain unchanged. Copy the prompt after the last manual edit. Codex receives numbers and role hints, so it can only target a piano independently if you supply it as a separate part. Use your ears for final decisions.
 
 ## What crosses the connection
 
@@ -50,12 +43,18 @@ A changed mix requires a fresh revision from `get_session`. Retry an identical p
 
 The bridge listens on `127.0.0.1`. Enabling creates a temporary grant in `%USERPROFILE%\.kickfox\session.json`. Windows protects its secret with user-scoped DPAPI. Other local programs running as you may use this grant. Keep it private. Only one pairing is active per home.
 
-Pairing ends on disconnect, project replacement, refresh, normal bridge shutdown, one hour of elapsed time or 90 seconds without a browser poll. A suspended tab can lose access. Bring Studio forward and enable it again. After a 40-second timeout, check the panel before retrying. Send one command at a time.
+Pairing ends on disconnect, project replacement, refresh, normal bridge shutdown, one hour of elapsed time or 90 seconds without an editor poll. A suspended session can lose access. Bring Studio forward and enable it again. After a 40-second timeout, check the panel before retrying. Send one command at a time.
 
-If tools are missing, check `codex mcp get kickfox-studio` and the two absolute paths. If you moved the kit, run `codex mcp remove kickfox-studio` and repeat setup. If Studio says **Desktop kit required**, open `Start-Studio.cmd`.
+If the tools are missing, run `codex mcp get kickfox-studio`. Check the absolute Python and server paths. If you moved the checkout and the entry points to the old copy, remove that registration with `codex mcp remove kickfox-studio`, then rerun **Connect-Codex.cmd**. Leave unrelated configurations alone. If Studio shows **Desktop kit required**, save the song and relaunch through the helper.
 
-## Test coverage
+## Read-only connection check
 
-The isolated SDK and browser tests cover discovery, pairing, measurement, silent staging, retry, review and revocation. Live client pairing and workstation testing remain open.
+After enabling a song, run this from the repository root to isolate a Studio connection problem from Codex tool discovery.
+
+```powershell
+studio\.venv\Scripts\python.exe -I studio\check_codex.py
+```
+
+The check starts the local MCP server over stdio, verifies its three tools, reads the current revision and measures it. It prints track count, length, integrated loudness and sample peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. A proposal from your fresh Codex chat verifies the complete client path.
 
 [Codex MCP configuration](https://developers.openai.com/codex/mcp) · [Python virtual environments](https://docs.python.org/3/library/venv.html)

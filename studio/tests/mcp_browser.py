@@ -1,6 +1,6 @@
-"""Exercise the built Studio, its actual stdio MCP server and the official client SDK.
+"""Exercise the editor with a test host, actual stdio MCP server and the official client SDK.
 
-Run python tests/mcp_browser.py with Python 3.10+, mcp 1.29.0 and Playwright
+Run via studio/verify.py with Python 3.10+, mcp 1.29.0 and Playwright
 Chromium. Set CHROMIUM_PATH for a system Chromium. No real user grant or model.
 """
 import asyncio
@@ -16,6 +16,7 @@ from mcp.client.stdio import stdio_client
 from playwright.async_api import async_playwright, expect
 
 from mcp_test import bridge, parameters
+from check_codex import inspect_mix
 
 
 async def exercise(page, server, sdk):
@@ -43,6 +44,7 @@ async def exercise(page, server, sdk):
         return await call("propose_mix", revision=revision, requestId=tag, edits=edits)
 
     await sdk.initialize()
+    await page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     await page.goto("http://" + server.local_host + "/#" + server.token)
     await expect(el('#timeline .lane')).to_have_count(2, timeout=15000)
     original = await state("mix")
@@ -50,17 +52,42 @@ async def exercise(page, server, sdk):
     assert (await sdk.call_tool("get_session", {})).isError
     await enable()
 
+    # Keep the test away from the operating system clipboard and exercise both paths.
+    await state("""() => {
+        Object.defineProperty(navigator, 'clipboard', {value:{writeText:async text=>window.promptCopy=text}})
+        api.models=['stub']
+        drawAside()
+    }""")
+    await expect(el('#codexStatus')).to_have_text('Waiting for a request')
+    await expect(el('#aiModel, #reply, #copied')).to_have_count(0)
+    await action('fillJoin').click()
+    await action('send').click()
+    prompt = await state('window.promptCopy')
+    assert all(s in prompt for s in ['kickfox-studio', 'get_session', 'measure_mix', 'propose_mix',
+                                     'requestId', 'fadeOut', 'fadeIn', await state('mixRevision')])
+    assert all(s not in prompt for s in ['Foxfire', 'Arc Relay', 'Take A', 'Take B', '.mp3', server.token])
+    assert await state('!incoming && !proposal && !engine.playing') and await state('mix') == original
+    await state("() => { navigator.clipboard.writeText=async()=>{throw Error('denied')} }")
+    await el('#request').fill('Soften the highs <gently>')
+    await el('#request').press('Enter')
+    await expect(el('#codexPrompt')).to_be_visible()
+    assert (await el('#codexPrompt').input_value()).endswith('Soften the highs <gently>')
+    assert await el('#codexPrompt').evaluate('t=>t.selectionStart===0 && t.selectionEnd===t.value.length')
+    await action('close', 'dialog').click()
+
     snapshot = await call("get_session")
+    await expect(el('#codexStatus')).to_contain_text('Last request at')
     revision = snapshot["revision"]
     assert all(s not in str(snapshot) for s in ["Foxfire", "Arc Relay", "Take A", "Take B", ".mp3"])
     assert snapshot["duration"] == 35 and snapshot["range"] == [14, 21]
     ids = [track["id"] for track in snapshot["tracks"]]
     assert len(set(ids)) == 2
-    measured = await call("measure_mix", revision=revision)
+    count, measured = await inspect_mix(sdk)
+    assert count == 2
     assert measured["duration"] == 35 and measured["channels"] == 2 and measured["sampleRate"] == 48000
     assert measured["revision"] == revision and isinstance(measured["lufs"], (int, float))
     assert not await state("engine.playing")
-    print("Read anonymous session and measured 35 s stereo mix at", round(measured["lufs"], 2), "LUFS")
+    print("Read anonymous session and measured 35 s test fixture at", round(measured["lufs"], 2), "LUFS")
 
     edits = [{"track": ids[0], "fadeOut": 1}, {"track": ids[1], "fadeIn": 1},
              {"track": "master", "gain": -3}]
@@ -99,6 +126,7 @@ async def exercise(page, server, sdk):
     await action("connect", "header").click()
     await action("disableLink", "dialog").click()
     await expect(action("enableLink", "dialog")).to_be_visible()
+    await expect(el('#aiModel')).to_have_count(1)
     assert not bridge.PAIR_FILE.exists()
     assert (await sdk.call_tool("get_session", {})).isError
     await enable()
@@ -118,7 +146,7 @@ async def run():
     with tempfile.TemporaryDirectory() as path:
         home = Path(path)
         with patch.object(bridge, "PAIR_FILE", home / ".kickfox" / "session.json"), \
-                patch.object(bridge, "models", return_value=[]), bridge.StudioServer(0) as studio:
+                patch.object(bridge, "models", return_value=[]), bridge.StudioServer(0, page=Path(os.environ["KF_TEST_PAGE"])) as studio:
             threading.Thread(target=studio.serve_forever, daemon=True).start()
             try:
                 async with async_playwright() as runner, stdio_client(parameters(home)) as (reader, writer):

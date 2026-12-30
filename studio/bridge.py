@@ -1,4 +1,4 @@
-"""Optional local MCP, model and MP3 helper for the browser or Windows editor."""
+"""Optional local MCP, model and MP3 helper for the Windows editor."""
 
 import base64
 import contextlib
@@ -18,13 +18,11 @@ import sys
 import tempfile
 import threading
 import time
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
-HTML = Path(__file__).resolve().with_name("Kickfox-Studio.html")
-NATIVE = HTML.parent.parent / "builds" / "Kickfox-Studio" / "Kickfox-Studio.exe"
+NATIVE = Path(__file__).resolve().parent.parent / "builds" / "Kickfox-Studio" / "Kickfox-Studio.exe"
 HOST = "127.0.0.1"
 PORT = 47637
 OLLAMA_PORT = 11434
@@ -484,7 +482,7 @@ class Handler(BaseHTTPRequestHandler):
                 or (self.command == "POST" and not origins)
                 or self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin")):
             raise Problem(403, "Use the local Studio window.")
-        if self.command == "GET" and self.path in ("/", "/Kickfox-Studio.html"):
+        if self.command == "GET" and self.path == "/":
             return self.reply(200, self.server.page.read_bytes(), "text/html; charset=utf-8")
         if not self.path.startswith("/api/"):
             raise Problem(404, "Unknown route.")
@@ -526,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError, TypeError):
                 self.reply(400, {"error": "Invalid request. Check the input and try again."})
             except FileNotFoundError:
-                self.reply(500, {"error": "Place Kickfox-Studio.html next to bridge.py."})
+                self.reply(500, {"error": "Rebuild the Windows editor with python studio/build_windows.py."})
         except OSError:
             self.close_connection = True  # The client left or cancelled.
 
@@ -537,8 +535,8 @@ class StudioServer(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR could permit two listeners on the same port.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, port=PORT, page=HTML):
-        self.page = page
+    def __init__(self, port=PORT, page=None):
+        self.page = page if page is not None else NATIVE.with_suffix(".html")
         self.token = secrets.token_urlsafe(32)
         self.job = threading.Lock()
         super().__init__((HOST, port), Handler)
@@ -568,30 +566,16 @@ def native_window(server, executable, *, test=False):
 
 
 def main():
-    native = "--native" in sys.argv
-    page = NATIVE.with_suffix(".html") if native else HTML
-    if native and not NATIVE.is_file():
+    if not NATIVE.is_file() or not NATIVE.with_suffix(".html").is_file():
         sys.exit("Build the Windows editor with python studio/build_windows.py first.")
-    if not page.is_file():
-        sys.exit("Build the Studio editor before launching the helper.")
     try:
-        server = StudioServer(page=page)
+        server = StudioServer()
     except OSError:
-        server = StudioServer(port=0, page=page)
+        server = StudioServer(port=0)
         print("The usual port is busy. This window has separate autosaves. Open a saved project file.")
     with server:
-        if native:
-            print("Keep this helper open. It stops when the Studio window closes.", flush=True)
-            sys.exit(native_window(server, NATIVE))
-        url = "http://" + server.local_host + "/#" + server.token
-        print("Kickfox Studio is running on this computer. Keep this window open.")
-        print("If no browser opens, check your default browser and restart Studio.")
-        print("Save your project in Studio before pressing Ctrl+C to stop.", flush=True)
-        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+        print("Keep this helper open. It stops when the Studio window closes.", flush=True)
+        sys.exit(native_window(server, NATIVE))
 
 
 if __name__ == "__main__":

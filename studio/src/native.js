@@ -1,5 +1,5 @@
 // WebView2 transports planar PCM in shared memory. Only the JUCE host owns
-// playback and rendering. KFAudio still supplies decoding, duration and WAV I/O.
+// playback and rendering. Use WebView2 for decoding, EQ plots and WAV I/O.
 (() => {
   'use strict'
   const RATE=48000
@@ -7,9 +7,12 @@
   const silent={left:0,right:0,tracks:Object.create(null)}
   const fields=['id','start','in','out','fadeIn','fadeOut','gain','pan','low','mid','high','compress','space','mute','solo']
 
-  class KFNativeAudio extends KFAudio {
+  const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+
+  class KFNativeAudio {
     constructor(view,report){
-      super()
+      this.ctx=new AudioContext({sampleRate:RATE,latencyHint:'interactive'})
+      this.buffers=new Map()
       this.native=true
       this.view=view
       this.report=report
@@ -85,10 +88,41 @@
       }).catch(this.report)
     }
 
-    async decode(bytes){
-      const b=await super.decode(bytes)
-      if(b.numberOfChannels>2)throw Error('Use mono or stereo audio with the JUCE engine.')
-      return b
+    async decode(bytes) {
+      const input = ArrayBuffer.isView(bytes)
+        ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+        : bytes.slice(0);
+      const b = await this.ctx.decodeAudioData(input);
+      if (b.numberOfChannels > 2) throw Error('Use mono or stereo audio with the JUCE engine.');
+      return b;
+    }
+
+    duration(mix) {
+      return mix.tracks.reduce((end, t) => {
+        const out = t.out ?? this.buffers.get(t.media)?.duration ?? 0;
+        return Math.max(end, frames(t.start) + frames(out) - frames(t.in));
+      }, 0) / RATE;
+    }
+
+    wav(buffer) {
+      const size = buffer.length * 6;
+      if (size > 0xffffffff - 36) throw new Error('This export is too long for a standard WAV file.');
+      const bytes = new Uint8Array(44 + size), header = new DataView(bytes.buffer);
+      const tag = (offset, s) => { for (let i = 0; i < s.length; i++) bytes[offset+i] = s.charCodeAt(i); };
+      const u16 = (i, n) => header.setUint16(i, n, true);
+      const u32 = (i, n) => header.setUint32(i, n, true);
+      tag(0, 'RIFF'); u32(4, size + 36); tag(8, 'WAVEfmt '); u32(16, 16);
+      u16(20, 1); u16(22, 2); u32(24, buffer.sampleRate); u32(28, buffer.sampleRate * 6);
+      u16(32, 6); u16(34, 24); tag(36, 'data'); u32(40, size);
+      const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l;
+      let o = 44;
+      for (let i = 0; i < buffer.length; i++) {
+        const a = clamp(Math.round(l[i] * 8388608), -8388608, 8388607);
+        const b = clamp(Math.round(r[i] * 8388608), -8388608, 8388607);
+        bytes[o++] = a; bytes[o++] = a >> 8; bytes[o++] = a >> 16;
+        bytes[o++] = b; bytes[o++] = b >> 8; bytes[o++] = b >> 16;
+      }
+      return new Blob([bytes], {type: 'audio/wav'});
     }
 
     async upload(b){

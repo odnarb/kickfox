@@ -9,7 +9,8 @@ with sync_playwright() as pw:
     errors=[]
     page.on('pageerror',lambda err: errors.append(str(err)))
     page.set_default_timeout(7000)
-    page.goto((root/'Kickfox-Studio.html').as_uri())
+    page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
+    page.goto(Path(os.environ['KF_TEST_PAGE']).as_uri())
     page.wait_for_function('ready')
     js=page.evaluate
     def action(name):

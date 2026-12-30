@@ -27,23 +27,15 @@ function help(){
 }
 async function output(){
   modal('Audio output','<label>Playback device<select id="sink"><option value="">System default</option></select></label><p id="sinkHint">The default follows your system sound settings.</p><div class="actions">'+btn('help','keyboard','Help and shortcuts','line')+btn('sink','check','Done','primary')+'</div>')
-  if(engine.native){
-    const sink=$('#sink')
-    sink.disabled=true
-    $('#sinkHint').textContent='JUCE · Native playback and rendering at 48 kHz.'
-    const {names,selected}=await engine.devices()
-    if(sink!==$('#sink'))return
-    for(const name of names)sink.append(new Option(name,name))
-    sink.dataset.current=selected
-    sink.value=names.includes(selected)?selected:''
-    sink.disabled=false
-    return
-  }
-  if(!navigator.mediaDevices?.enumerateDevices||typeof engine.ctx.setSinkId!=='function'){$('#sink').disabled=true;$('#sinkHint').textContent='Use your system sound settings in this browser.';return}
-  const list=await navigator.mediaDevices.enumerateDevices()
-  if(!$('#sink'))return
-  list.filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='default').forEach((d,i)=>$('#sink').append(new Option(d.label||'Output '+(i+1),d.deviceId)))
-  $('#sink').value=engine.ctx.sinkId||''
+  const sink=$('#sink')
+  sink.disabled=true
+  $('#sinkHint').textContent='JUCE · Native playback and rendering at 48 kHz.'
+  const {names,selected}=await engine.devices()
+  if(sink!==$('#sink'))return
+  for(const name of names)sink.append(new Option(name,name))
+  sink.dataset.current=selected
+  sink.value=names.includes(selected)?selected:''
+  sink.disabled=false
 }
 function fixOrder(idx){
   const rows=$$('#dialog .listrow')
@@ -79,14 +71,7 @@ async function act(b){
     case 'auditionFile':{
       stopFile()
       const buffer=importBatch[i].buffer
-      if(engine.native)auditionSource=engine.audition(buffer)
-      else{
-        await engine.ctx.resume()
-        auditionSource=engine.ctx.createBufferSource()
-        auditionSource.buffer=buffer
-        auditionSource.connect(engine.ctx.destination)
-        auditionSource.start(0,0,6)
-      }
+      auditionSource=engine.audition(buffer)
       tip('Auditioning the first six seconds');break
     }
     case 'orderUp':fixOrder(i);break
@@ -112,10 +97,9 @@ async function act(b){
     case 'settings':await output();break
     case 'sink':{
       const sink=$('#sink')
-      if(!sink.disabled&&sink.value!==(engine.native?sink.dataset.current:engine.ctx.sinkId)){
+      if(!sink.disabled&&sink.value!==sink.dataset.current){
         engine.pause()
-        if(engine.native)await engine.device(sink.value)
-        else await engine.ctx.setSinkId(sink.value)
+        await engine.device(sink.value)
       }
       if(sink===$('#sink'))dialog.close()
       break
@@ -179,7 +163,10 @@ async function act(b){
     case 'measureAB':await measureAB();break
     case 'send':await sendRequest();break
     case 'cancelAI':agentAbort?.abort();agentAbort=null;drawAside();break
-    case 'fillSession':request='Mix and master the whole session. Balance levels, blend the joins and adjust EQ, compression and stereo space where needed. Preserve dynamics.';$('#request').value=request;$('#request').focus();break
+    case 'fillJoin':case 'fillSession':
+      request=op==='fillJoin'?'Blend the first join. Set fadeOut and fadeIn to the overlap in seconds. Leave all other settings alone.':
+        'Mix and master the whole session. Balance levels, blend the joins and adjust EQ, compression and stereo space where needed. Preserve dynamics.'
+      $('#request').value=request;$('#request').focus();break
     case 'parse':{
       if(pasteContext!==JSON.stringify(mix))throw Error('Mix changed. Copy a new request before previewing edits.')
       proposalStart({...KFGuide.parse(typedReply,mix,selection),source:'Pasted AI edits'});break
@@ -270,7 +257,6 @@ window.addEventListener('drop',e=>{
   e.preventDefault();dragLevels=0;$('#dragCover').hidden=true
   if(ready&&e.dataTransfer.files.length&&!dialog.open){importAsTrack=false;prepareImports(e.dataTransfer.files).catch(error)}
 })
-if(!engine.native)navigator.mediaDevices?.addEventListener('devicechange',()=>{if(engine.playing){engine.pause();tip('Audio devices changed. Check the output before resuming.')}})
 async function boot(){
   $$('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
   $('#app').inert=true
@@ -279,20 +265,7 @@ async function boot(){
     if(o){try{await openSnapshot(o)}catch(e){await demo();tip('Draft could not be opened. Try a saved project file.')}}
     else await demo()
   }finally{$('#app').inert=false}
-  if(designView){
-    if(['mix','changes','codex'].includes(designView)){workspace='mix';mixerTrack=selection}
-    if(designView==='engineer'||designView==='codex')agentMode='ai'
-    if(designView==='clip')inspector='clip'
-    if(designView==='master')inspector='master'
-    if(designView==='blank')install(freshSession('Untitled','',[]),new Map())
-    if(designView==='engineer'&&matchMedia('(max-width:940px)').matches)$('#app').classList.add('mobilePanel')
-    redraw()
-    if(designView==='changes')foxfirePass(false)
-    if(designView==='codex')connectionDialog()
-    if(designView==='export')exportDialog()
-    statusText('Review only')
-  }
   initLink();requestAnimationFrame(animate)
-  if(token)try{api=await (await bridge('status')).json();if(!proposal&&agentMode==='ai')drawAside()}catch{tip('Desktop helper unavailable. Standalone tools are ready.')}
+  if(token)try{api=await (await bridge('status')).json();if(!proposal&&agentMode==='ai')drawAside()}catch{tip('Desktop helper unavailable. Local editing is still available.')}
 }
 boot().catch(e=>{statusText('Could not open audio');error(e)})

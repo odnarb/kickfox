@@ -1,4 +1,4 @@
-// Both workspaces share the same transport, history, mix, track IDs and Web Audio graph.
+// Both workspaces share the same transport, history, mix, track IDs and JUCE engine.
 let workspace='arrange',mixerTrack=null,curveDrag=null,cachedResponse=null
 const axes=[['low',150,'Low'],['mid',1000,'Mid'],['high',6000,'High']]
 function setWorkspace(view){

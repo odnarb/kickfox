@@ -1,4 +1,4 @@
-"""Offline end-to-end smoke test. Build the HTML first, then run with Playwright.
+"""Editor interactions with a simulated host. Run via studio/verify.py.
 
 Set CHROMIUM_PATH if using a system Chromium. The temporary browser profile,
 recordings, draft store, and downloaded exports are discarded on exit.
@@ -16,7 +16,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'Kickfox-Studio.html'
+APP = Path(os.environ['KF_TEST_PAGE'])
 
 
 def signal(name, hz):
@@ -63,6 +63,7 @@ def run(page, tmp):
         page.mouse.move(x + dx, y + dy, steps=6)
         page.mouse.up()
 
+    page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     page.goto(APP.as_uri(), wait_until='load')
     expect(el('#timeline .lane')).to_have_count(2)
     wait("ready && !engine.playing && dur() === 35")
@@ -172,47 +173,32 @@ def run(page, tmp):
     assert get('media.size') == 2
     print('Portable save and partial-success stem import passed')
 
-    # Measure the two imported calibration frequencies on each output channel.
-    # This checks the UI's routing, including the master, on real decoded files.
-    def levels():
-        return get("""async () => {
-            const buffer = await engine.render(mix)
-            return [0,1].map(channel => [110,1000].map(hz => {
-                const signal = buffer.getChannelData(channel)
-                let sum = 0
-                for (let n=0; n<48000; n++)
-                    sum += signal[n] * Math.sin(2*Math.PI*hz*n/48000)
-                return Math.abs(sum/24000)
-            }))
-        }""")
+    # Inspect the exact mix sent to the C++ engine. MixerTests checks samples.
+    def sent():
+        return get("async () => {await engine.render(mix);return window.lastRender}")
 
     page.keyboard.press('2')
     strips = el('#console .channelBank .strip')
-    original_levels = levels()
-    assert all(amp > .07 for side in original_levels for amp in side)
+    routed = sent()
+    assert len({t['media'] for t in routed['tracks']}) == 2
     strips.nth(0).locator('[data-act=solo]').click()
-    solo = levels()
-    assert all(abs(side[0]-expected[0]) < 1e-5 and side[1] < 1e-5
-               for side,expected in zip(solo,original_levels))
+    assert [t['solo'] for t in sent()['tracks']] == [True,False]
     action('soloClear').click()
     strips.nth(1).locator('[data-act=mute]').click()
-    assert levels() == solo
+    assert [t['mute'] for t in sent()['tracks']] == [False,True]
     action('allUnmute').click()
     strips.nth(1).locator('[data-param=pan]').press('End')
-    panned = levels()
-    assert panned[0][1] < 1e-5 and panned[1][1] > original_levels[1][1]
-    assert abs(panned[0][0]-original_levels[0][0]) < 1e-5
+    panned = sent()
+    assert [t['pan'] for t in panned['tracks']] == [0,1]
+    assert all(not t['solo'] and not t['mute'] for t in panned['tracks'])
     el('.bus [data-param=master]').press('PageDown')
     gain = get('mix.master')
-    assert gain < 0
-    for side,previous in zip(levels(),panned):
-        for amp,prior in zip(side,previous):
-            assert abs(amp-prior*10**(gain/20)) < 1e-5
+    assert gain < 0 and sent() == dict(panned,master=gain)
     action('undo').click()
     action('undo').click()
-    assert get('mix') == stems
+    assert get('mix') == stems and sent()==routed
     page.keyboard.press('1')
-    print('Solo, mute, pan and master routed both imported stems correctly')
+    print('Solo, mute, pan and master sent to the correct native channels')
 
     # Exercise the file:// AI handoff, including an invalid edit following a valid one.
     action('ai').click()
@@ -278,7 +264,7 @@ def run(page, tmp):
 
 if __name__ == '__main__':
     if not APP.exists():
-        raise SystemExit('Build Kickfox-Studio.html with python build.py before this test.')
+        raise SystemExit('Run via studio/verify.py.')
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as runner:
         browser = runner.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                          args=['--autoplay-policy=no-user-gesture-required', '--disable-gpu'])

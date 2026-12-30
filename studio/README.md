@@ -1,33 +1,33 @@
 # Kickfox Studio
 
-Studio edits one song at a time. The Windows app uses a C++17 and JUCE audio engine and hosts the existing editor in WebView2. The standalone browser edition uses Web Audio. Both editions share the same interface, editing commands and project format. The [Kickfox player](../README.md) has its own build and storage.
+2026-12-30 | 6.3 Astra | Pro | Fast mode off
+
+Studio is a Windows x64 desktop app. The C++17/JUCE engine handles playback and rendering. Its WebView2 interface requires the native host. The [Kickfox music player](../README.md) has separate Android and web builds, library storage and playlists.
 
 ## Windows desktop
 
-Open **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the adjacent HTML and notices in that folder. The executable needs the Microsoft Edge WebView2 Runtime and the x64 Visual C++ runtime. It runs without Python, a local server or an AI connection. Choose the headphones icon to see the JUCE indicator or change output.
+Open **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the adjacent editor resource and license notices with the executable. Opening the editor resource directly will only display launch instructions. The executable needs the Microsoft Edge WebView2 Runtime and the x64 Visual C++ runtime. It runs without Python, a local server or an AI connection. Choose the headphones icon to see the JUCE indicator or change output. Studio starts maximized with a standard Windows title bar and resize borders. For an assisted session, launch [Connect-Codex.cmd](Connect-Codex.cmd) after building and follow [the connection guide](MCP-SETUP.md).
 
-**Moving an existing song** — Save a portable project with **Ctrl S** in the original editor, then use **Project → Open project file** in the new window. The browser, standalone executable and optional loopback launcher can each have a different local draft. The portable file includes the audio.
+**Moving an existing song** — Save a portable project with **Ctrl S** in the original editor, then use **Project → Open project file** in the new window. Older browser drafts, direct launches and helper launches can each have a different draft. Before retiring an old copy, export any unsaved song from it. The portable file includes the audio.
 
 To build from source, use Windows x64, Visual Studio 2019 or newer with the C++ desktop workload and a Windows SDK, Git, CMake 3.22+ and Python 3.9+. From the repository root run `python studio/build_windows.py`. The first configuration fetches pinned JUCE and Microsoft WebView2 SDK sources. The script also detects CMake under the Android SDK when it is missing from PATH. CMake accepts local source trees through `FETCHCONTENT_SOURCE_DIR_JUCE` and `FETCHCONTENT_SOURCE_DIR_WEBVIEW2`.
 
-The build runs native mixer and transport tests plus two hidden WebView2 runs, one standalone and one with the helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. Neither test opens an audio device or grants MCP access. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
+The build runs native mixer and transport tests plus two hidden WebView2 runs, one direct and one with the helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. Neither test opens an audio device or grants MCP access. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
 
 ### Audio path
 
 - [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory. The engine holds immutable copies keyed by random identifiers. Decoding, waveforms, loudness analysis and 24-bit WAV packaging stay in the shared editor.
-- [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a delay network and may have a slightly different tail from the browser convolution.
+- [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) opens WASAPI on first play. It requests low-latency shared mode first and retries ordinary shared mode. If the device changes, check the headphones menu before resuming.
 - Native decoded audio is limited to 1 GiB in addition to the project limits below. The desktop build has no ASIO driver or VST3 host. Review the bundled JUCE and WebView2 notices before distribution.
 
-## Browser edition
-
-From the repository root run `python studio/build.py`. The build uses only the Python standard library. Open **studio/Kickfox-Studio.html** for the offline editor or [Design-Review.html](Design-Review.html) for nine interactive examples at four sizes. The examples start fresh and never access your draft. Rebuild after editing the files in **studio/src/**.
+## Demo session
 
 The demo uses two 18-second excerpts of the Kickfox original **Foxfire** by Arc Relay. They share one second of audio. Listen at 0:17, keep an edit and export the full 35 seconds to Kickfox.
 
 ## Listen first
 
-1. Open the desktop executable or the standalone HTML in Chromium. The editor and demo work offline. Start with your playback volume low.
+1. Open the Windows executable. The editor and demo work offline. Start with your playback volume low.
 2. Press **Space**. The demo loops 0:14–0:21. Listen for a sudden jump between 0:17 and 0:18.
 3. Try **Quick tools → Smooth the join**. Toggle A and B without restarting playback. Discard the preview to return to the rough version.
 4. Choose **AI engineer → Preview AI demo mix**. This prepared pass uses a one-second blend, subtle low and high shelf cuts, a softer entrance, a longer ending and a protected master. It is available on the original demo. Use the project menu to reopen the demo after saving your work.
@@ -53,7 +53,7 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Save portable project | Ctrl S |
 | Cancel drag, preview or dialog | Escape |
 
-The latest draft uses browser storage when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ across browsers, file locations and ports. Check that your download completed before replacing a draft.
+The latest draft uses the local WebView2 profile when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ between profiles, application paths and ports. Check that your download completed before replacing a draft.
 
 ## Four ways to get a mix
 
@@ -61,7 +61,7 @@ The latest draft uses browser storage when available. Save a **.kickfox** file w
 | --- | --- |
 | Quick tools | A rules-based pass examines source RMS, peak, frequency balance, overlap and track labels. It can balance layers, blend adjacent sections, adjust dynamics, pan and room, and set master headroom. |
 | AI engineer · copy and paste | Write a request and press the copy button. Review the generated instructions and paste them into Codex or ChatGPT. Paste the JSON response back into Studio and choose **Preview AI edits**. |
-| Connect Codex · MCP | Follow [MCP-SETUP.md](MCP-SETUP.md). Enable the song with the launcher open. The local tool can measure and propose. You control playback, approval and export. |
+| Connect Codex · MCP | Open **Connect-Codex.cmd**, enable the song, and copy the prompt into local Codex. Measurements and proposals return through MCP. You control playback, approval and export. |
 | AI engineer · local model | Start the optional desktop helper with an installed local Ollama text model. Choose the model and submit your request. No model is bundled or downloaded. |
 
 Try “make the bass heavier,” “soften the high frequencies,” “give the piano more space,” “pan track 2 left 25%,” or “fade out 2s.” Instrument-specific space needs an identifiable separate part. For compound requests use **AI engineer**. With a specific artistic goal, mention what should remain untouched.
@@ -70,9 +70,9 @@ For a pasted or local request the model receives your typed instruction, anonymo
 
 ## Optional Windows launcher
 
-Run **Start-Studio.cmd** with Python 3.9 or later for MCP, local Ollama or MP3 encoding. It opens the native window when the desktop build is present. Otherwise it opens the standalone editor in your browser. Use `python bridge.py --native` or `python bridge.py` from this folder to select explicitly.
+Run **Start-Studio.cmd** with Python 3.9 or later for MCP, local Ollama or MP3 encoding. It starts the same Windows executable with an optional helper. The helper exits with build instructions if the desktop installation is incomplete.
 
-Keep the helper terminal open. It serves the editor on loopback at port 47637 or a free fallback port. The native window receives its temporary URL through a private pipe. Keep the URL private. Closing the native window stops the helper. For the browser launcher press Ctrl C in the terminal.
+Keep the helper terminal open. It serves the editor to the native window on loopback at port 47637 or a free fallback port. The executable receives its temporary URL through a private pipe. Closing Studio stops the helper.
 
 - For direct local AI, start Ollama with an installed compatible local text model on 127.0.0.1 port 11434 before opening the helper. Refresh Studio after saving if no model appears.
 - For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export needs neither the launcher nor FFmpeg.
@@ -80,21 +80,23 @@ Keep the helper terminal open. It serves the editor on loopback at port 47637 or
 
 ## Deliver to Kickfox
 
-**Export mix** renders the whole working song, including solo and mute. It checks sample peaks, stereo decoding and duration before requesting a browser download. Use the suggested revision suffix or choose a new one. The app checks its own history. Your browser handles disk name conflicts and final placement.
+**Export mix** renders the whole working song, including solo and mute. It checks sample peaks, stereo decoding and duration before requesting a download through WebView2. Use the suggested revision suffix or choose a new one. The app checks its own history. WebView2 handles disk name conflicts and final placement.
 
 The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 kbps and may include encoder padding. Use WAV for exact timing. Copy the file to Android yourself. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.
 
 ## Boundaries
 
-One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per file and 192 MiB of encoded media per project. Long sessions and many stereo layers can use much more RAM after decoding. Keep source backups. Closing a render discards its result, although a browser render already in progress can finish in memory.
+One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per file and 192 MiB of encoded media per project. Long sessions and many stereo layers can use much more RAM after decoding. Keep source backups. Closing a render discards its result, although a native render already in progress can finish in memory.
 
-The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the browser’s decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
+The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
 
 No stem separation, automatic beat alignment, piano roll, drum sequencer, live recording, plug-in host, batch album export or automatic phone sync is included.
 
 ## Source and checks
 
-From the repository root, use Node 24, Python 3.10+, FFmpeg and ffprobe. Install the root npm dependencies and the isolated Python test dependencies. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for another Chromium executable, or install Chromium through Python Playwright.
+**Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and both desktop launch paths. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
+
+**Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 
 ```powershell
 npm ci
@@ -103,8 +105,8 @@ studio\.venv\Scripts\python.exe -m pip install -r studio\requirements-test.txt
 studio\.venv\Scripts\python.exe studio\verify.py
 ```
 
-To include playback in the real browser player, run `npm run preview:build` and then `studio\.venv\Scripts\python.exe studio\verify.py --player`. The test imports the approved WAV and playlist into a fresh profile, reloads and checks that playback advances. It leaves the phone check pending.
+The portable tests use an isolated WebView2 test double that acknowledges native messages and returns a calibration signal. They exercise selection, editing, session persistence, handoff, encoders, permission checks, the official MCP SDK and rejection of launches outside the desktop host. The test double is excluded from the editor package. Real playback, render fidelity and Windows driver behavior require the native checks. The optional `--player` switch checks the player import path with the test WAV after `npm run preview:build`.
 
-The suite rebuilds the editor. It covers audio processing, partial imports, drafts, manual overrides, full-song export, visual layout, a simulated Ollama service and the three-tool MCP adapter through the official SDK. Pairing uses a temporary directory. No tool registration or model download is part of the tests. Milestone 2 covers the Windows launcher, live Codex pairing, audio hardware and listening on Android.
+**Next acceptance run** — Use the Windows app with a real output device. Enable Codex for the demo, request the two fades in [MCP-SETUP.md](MCP-SETUP.md), compare A and B at matched levels, keep one adjustment and undo it. Render the restored mix and verify the 35-second file. Then repeat with two of your own sections.
 
 The headphone fox, wordmark, Foxfire artwork and demo recording come from Kickfox 1.0. The build embeds the [Manrope license](../assets/Manrope-OFL.txt) and [Lucide license](assets/Lucide-LICENSE.txt) with the assets. Open **Output and shortcuts → Help and shortcuts → License notices** in the editor.

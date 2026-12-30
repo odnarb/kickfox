@@ -1,5 +1,5 @@
 /* Synchronous local measurements. Use the 48 kHz mono or stereo buffers from
-   KFAudio. Sample peak is a sample maximum, not an oversampled true peak. */
+   KFNativeAudio. Sample peak is a sample maximum, not an oversampled true peak. */
 (() => {
   'use strict';
   const sampleRate = 48000;

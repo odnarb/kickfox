@@ -9,7 +9,6 @@ function storage(){
   })
 }
 async function draft(action,value){
-  if(designView)return
   const db=await storage()
   return new Promise((res,rej)=>{
     const tx=db.transaction('drafts',action==='get'?'readonly':'readwrite')
@@ -24,7 +23,6 @@ function serial(portable){
   return obj
 }
 function saveSoon(){
-  if(designView){statusText("Review only");return}
   dirty=true;const job=++saveGen
   clearTimeout(saveTimer);statusText('Saving draft…')
   saveTimer=setTimeout(async()=>{
@@ -75,7 +73,7 @@ async function openSnapshot(o){
 }
 function projectMenu(){
   modal('Project','<form id="projectForm"><div class="two">'+field('Song title','title',project.name)+field('Artist','artist',project.artist)+'</div><div class="actions">'+btn('rename','check','Update credits','line')+'</div></form>'+
-  '<div class="menu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Drafts stay in this browser. Save a project file before changing devices or clearing browser data.</p>')
+  '<div class="menu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Drafts stay in this Studio profile. Save a project file before changing devices or switching launchers.</p>')
 }
 async function replaceSession(fn){
   if(dirty&&!confirm('Replace this working draft? Save a project file first to keep it.'))return
@@ -209,7 +207,7 @@ async function renderFile(){
     download(blob,name)
     project.exports.push({title,artist,name,checked:false,fingerprint:fingerprint(m)})
     saveSoon()
-    modal('Render verified','<h3>'+esc(name)+'</h3><p>'+fmt(verified.duration)+' · Stereo · '+(blob.size/1048576).toFixed(1)+' MB</p><p>Master before encoding · '+(stats.lufs==null?'Loudness unavailable':stats.lufs.toFixed(1)+' LUFS integrated')+' · '+stats.peak.toFixed(1)+' dBFS sample peak</p><p>Download requested. Check your browser downloads before copying to a phone.</p><div class="actions">'+btn('close','','Done','line')+btn('phone','smartphone','Phone check','primary','','data-index="'+(project.exports.length-1)+'"')+'</div>')
+    modal('Render verified','<h3>'+esc(name)+'</h3><p>'+fmt(verified.duration)+' · Stereo · '+(blob.size/1048576).toFixed(1)+' MB</p><p>Master before encoding · '+(stats.lufs==null?'Loudness unavailable':stats.lufs.toFixed(1)+' LUFS integrated')+' · '+stats.peak.toFixed(1)+' dBFS sample peak</p><p>Download requested. Check your Downloads folder before copying to a phone.</p><div class="actions">'+btn('close','','Done','line')+btn('phone','smartphone','Phone check','primary','','data-index="'+(project.exports.length-1)+'"')+'</div>')
   }catch(e){if(active()){modal('Export paused','<p>'+esc(e.message)+'</p>'+btn('export','rotate-ccw','Return to export','line'))}}
   finally{if(active())exportJob=null}
 }

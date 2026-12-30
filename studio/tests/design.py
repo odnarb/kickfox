@@ -1,6 +1,6 @@
-"""Layout and keyboard smoke tests on a prebuilt offline Kickfox Studio.
+"""Layout and keyboard smoke tests with an isolated WebView2 fixture.
 
-Run python tests/design.py with Playwright Chromium or set CHROMIUM_PATH.
+Run python studio/verify.py with Playwright Chromium or set CHROMIUM_PATH.
 Each size gets a fresh draft store, a 1x screen and reduced motion. Inspect the
 actual rendered boxes and hit targets without taking platform-dependent images.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-APP = Path(__file__).resolve().parents[1] / 'Kickfox-Studio.html'
+APP = Path(os.environ['KF_TEST_PAGE'])
 SIZES = ((1440, 900), (1280, 720), (1920, 1080), (860, 760))
 ARRANGE = '#workspaceModes [data-act=workspace][data-view=arrange]'
 MIX = '#workspaceModes [data-act=workspace][data-view=mix]'
@@ -181,6 +181,7 @@ def check(browser, width, height):
     context = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1,
                                   reduced_motion='reduce', locale='en-US')
     page = context.new_page()
+    page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     page.set_default_timeout(8000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -216,7 +217,7 @@ def check(browser, width, height):
 
 if __name__ == '__main__':
     if not APP.is_file():
-        raise SystemExit('Build the HTML before running the layout tests.')
+        raise SystemExit('Run via studio/verify.py.')
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                      args=['--autoplay-policy=no-user-gesture-required', '--disable-gpu'])

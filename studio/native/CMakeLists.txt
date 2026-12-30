@@ -47,9 +47,9 @@ target_include_directories(KickfoxStudio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(KickfoxStudio PRIVATE desktop_audio shlwapi version
     "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib")
 
-set(editor "${CMAKE_CURRENT_SOURCE_DIR}/../Kickfox-Studio.html")
+set(editor "${CMAKE_CURRENT_BINARY_DIR}/editor/Kickfox-Studio.html")
 add_custom_target(studio_ui ALL
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../build.py"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pack_editor.py" --output "${editor}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${editor}" "$<TARGET_FILE_DIR:KickfoxStudio>/Kickfox-Studio.html"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${webview2_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:KickfoxStudio>/WebView2-LICENSE.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${webview2_SOURCE_DIR}/NOTICE.txt" "$<TARGET_FILE_DIR:KickfoxStudio>/WebView2-NOTICE.txt"

@@ -63,6 +63,7 @@ header [data-act=export].primary:hover{background:#d8e2f7}
 .joinGlyph{display:grid;place-items:center;width:33px;height:33px;border-radius:7px;background:#26364d;color:var(--aqua)}
 .connectionBanner{color:var(--aqua);margin:10px 0 0}
 .connectionBanner small{font:12px sans-serif;white-space:normal}
+.promptBox>textarea{display:block;margin-bottom:9px;line-height:1.4;max-height:23vh}
 .reviewHead p{margin-top:3px}.reviewHead h3{font-size:19px}
 .trackGroup{display:flex;align-items:center;gap:7px;padding:13px 0 4px;font:13px var(--face);color:var(--tone);overflow-wrap:anywhere}
 .adjustRow{gap:4px}

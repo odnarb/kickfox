@@ -119,8 +119,8 @@ class BridgeTests(unittest.TestCase):
 
     def test_restricted_routes_and_credentials(self):
         self.assertEqual(self.studio.server_address[0], "127.0.0.1")
-        for path in ["/", "/Kickfox-Studio.html"]:
-            self.assertEqual(self.request(path), b"<html>test</html>")
+        self.assertEqual(self.request("/"), b"<html>test</html>")
+        self.request("/Kickfox-Studio.html", code=404)
         for path in ["/bridge.py", "/../bridge.py", "/api/unknown"]:
             self.request(path, code=404)
         for headers in [{"Host": "other"}, {"Origin": "null"}, {"Origin": "https://other"},

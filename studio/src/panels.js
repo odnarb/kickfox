@@ -155,8 +155,10 @@ function drawAside(){
     '<h4>Quick adjustments</h4><div class="suggestions">'+(overlap?action('blend','Smooth the join','Smooth the join'):'')+
     action('audio-lines','Make the bass heavier','Make the bass heavier')+action('waves','Soften the highs','Soften the high frequencies')+action('sliders-horizontal','Set master level','Master the mix')+'</div>'
     if(n&&overlap)html+=overlapHint()
+  }else if(linkEnabled&&!wait){
+    a.innerHTML=html+codexPanel(overlap)
+    return
   }else{
-    html+=engineerContext()
     html+=(project.demo&&mix.tracks.length===2&&JSON.stringify(mix)===JSON.stringify(project.versions[0]?.mix)?'<h3>Foxfire</h3><p>Hear a prepared AI pass on this demo, then adjust any change.</p>'+btn('demoPass','play','Preview AI demo mix','line full'):'')+'<h3>Direct a mix</h3><p>Uses your request, settings and measurements. Audio files stay here.</p>'+
     (local?'<label>Local Ollama model<select id="aiModel">'+api.models.map(x=>'<option '+(aiModel===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select></label>':'<p>Copy a mix request into Codex or ChatGPT, then paste its JSON reply here. The desktop kit also supports local Ollama.</p>')+
     btn('fillSession','sparkles','Draft a full mix request','line full')+
@@ -170,6 +172,7 @@ function drawAside(){
 async function sendRequest(){
   canEdit();assistantError=''
   if(agentMode==='quick')return localPlan(request||'Mix the session')
+  if(linkEnabled)return copyCodexPrompt()
   const snapshot=JSON.stringify(mix),context=KFGuide.prompt(request||'Mix and master the whole session',mix,selection)
   if(!$('#aiModel')){
     instructions=context;pasteContext=snapshot;typedReply='';drawAside()

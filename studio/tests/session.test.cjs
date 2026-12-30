@@ -12,7 +12,8 @@ async function open(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, offline: true})
   page.setDefaultTimeout(10000)
   page.on('dialog', d => d.accept())
-  await page.goto(pathToFileURL(join(__dirname, '..', 'Kickfox-Studio.html')).href)
+  await page.addInitScript({path:join(__dirname, 'host_fixture.js')})
+  await page.goto(pathToFileURL(process.env.KF_TEST_PAGE).href)
   await page.waitForFunction(() => ready && !document.querySelector('#app').inert)
   return page
 }
@@ -55,8 +56,12 @@ async function playInKickfox(browser, wav, bytes, json) {
 }
 
 async function checkPosition(page, perform) {
-  // Compare against the hardware clock, so this works even if the loop wraps.
-  const clock = () => page.evaluate(() => [engine.position, engine.ctx.currentTime])
+  // Compare against the test clock, so this works even if the loop wraps.
+  const clock = () => page.evaluate(() => {
+    // Sample the simulated device and wall clock together even on a busy test host.
+    window.sampleMeter()
+    return [engine.position, performance.now()/1000]
+  })
   const [start, t] = await clock()
   await perform()
   const [end, u] = await clock()
@@ -108,11 +113,11 @@ test('Loop, A/B, fader and EQ stay on one transport and selected channel', async
   await page.click('[data-act=versionSave]')
   await page.keyboard.press('Escape')
   assert.ok(await page.evaluate(() => listenA && reference === 1))
-  assert.ok(await page.evaluate(() => engine._plan.tracks[1].fi === 48000))
+  assert.ok(await page.evaluate(() => window.lastPlayback.tracks[1].fadeIn === 1))
   assert.deepEqual(await page.evaluate(() => audible()), fader)
 })
 
-test('Portable approved mix exports exact PCM, resolves in Kickfox and awaits human review', async t => {
+test('Portable approved mix exports the fixture PCM, resolves in Kickfox and awaits human review', async t => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   t.after(() => browser.close())
   const page = await open(browser)
