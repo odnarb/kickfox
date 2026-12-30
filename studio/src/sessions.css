@@ -1,0 +1,57 @@
+/* The same session credits and working-mix state appear throughout file dialogs. */
+dialog:has(.sessionMenu,.versionHistory,.importFiles){width:min(600px,94vw)}
+dialog:has(.sessionMenu,.versionHistory,.importFiles,.exportLayout,.connection,.levelSummary){border-radius:10px}
+dialog:has(.sessionMenu,.versionHistory,.importFiles,.exportLayout,.connection,.levelSummary) .dlgHead h2{font:700 21px/1.4 var(--face);letter-spacing:-.025em}
+.songSummary,.importSummary{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.songSummary svg,.importSummary svg{color:var(--aqua);flex:none}
+.songSummary b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.songSummary span,.importSummary span{margin-left:auto;flex:none;color:var(--muted);font:13px var(--mono)}
+#projectForm{display:flex;align-items:end;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--outline)}
+#projectForm :is(.two,.actions,label){margin:0}
+#projectForm .two{flex:1}
+.sessionMenu{grid-template-columns:1fr 1fr;gap:5px 16px}
+.sessionMenu button{gap:12px;padding-inline:5px}
+.sessionMenu svg{color:var(--muted)}
+.sessionMenu+p{font-size:13px}
+.versionHistory h3,.exportSettings h3{font-size:15px}
+.versionHistory .listrow b,.importFiles .listrow b{white-space:normal;overflow-wrap:anywhere}
+.versionHistory .listrow:has(.tint) b{color:var(--aqua)}
+.versionHistory .listrow:has(.tint){box-shadow:inset 3px 0 var(--aqua);padding-left:12px}
+.versionHistory .listrow button{min-width:74px}
+.importFiles{max-height:min(32vh,290px);overflow:auto;border-top:1px solid var(--outline);counter-reset:position}
+.importFiles .listrow:not(.skipped):before{counter-increment:position;content:counter(position,decimal-leading-zero);color:var(--aqua);font:13px var(--mono);padding-right:6px}
+.importFiles .skipped p,.importSummary span{color:#ffb58c}
+.importFiles .listrow button{width:34px;min-width:34px;padding:0}
+#importOptions{display:grid;grid-template-columns:1fr 132px;gap:0 14px;margin-top:14px}
+#importOptions :is(.fullRow,.pair){grid-column:1/-1}
+#importOptions .pair{margin-top:0}
+dialog:has(.exportLayout){width:min(856px,95vw);max-height:94dvh}
+.exportLayout{display:grid;grid-template-columns:1.16fr 1fr;gap:24px}
+.exportLayout section{min-width:0}
+.exportDetails{border-right:1px solid var(--outline);padding-right:24px}
+.exportScope{display:grid;grid-template-columns:max-content 1fr;margin:0 0 12px;font-size:13px;line-height:1.4}
+.exportScope>*{margin:0;padding:9px 0;border-bottom:1px solid var(--outline)}
+.exportScope dt{color:var(--muted)}
+.exportScope dd{text-align:right;padding-left:12px;overflow-wrap:anywhere;max-height:78px;overflow:auto}
+.exportScope dd:first-of-type{font-weight:600}
+.exportSettings .two{margin-top:12px;display:block}
+.exportSettings p,#dialog .exportNote{font-size:13px}
+#dialog .exportNote{color:var(--aqua);margin-bottom:0}
+#filename{overflow-wrap:anywhere;font:12px/1.5 var(--mono)}
+.exportLayout+.actions{border-top:1px solid var(--outline);padding-top:16px;margin-top:16px}
+.levelSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 0}
+.levelSummary small{display:block;font-size:12px;color:var(--muted)}
+.levelSummary b{display:block;font:13px/1.6 var(--mono);color:var(--aqua)}
+@media(max-height:800px){
+ dialog:has(.exportLayout) .dlgHead{padding-block:10px}
+ dialog:has(.exportLayout) .dlgBody{padding-block:12px}
+ .exportScope>*{padding-block:6px}
+ .exportLayout+.actions{padding-top:12px;margin-top:12px}
+ .levelSummary{padding:4px 0}
+}
+@media(max-width:760px){
+ .exportLayout,.sessionMenu{grid-template-columns:1fr}
+ .exportDetails{border-right:none;padding:0}
+ #projectForm{display:block}
+ #projectForm .actions{margin-top:12px}
+}

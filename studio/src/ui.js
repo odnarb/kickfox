@@ -30,7 +30,10 @@ function fixOrder(idx){
   if(!idx)return
   const [item]=importBatch.splice(idx,1);importBatch.splice(idx-1,0,item)
   rows[idx-1].before(rows[idx])
-  $$('#dialog .listrow').forEach((r,i)=>r.querySelectorAll('[data-index]').forEach(b=>b.dataset.index=i))
+  $$('#dialog .listrow').forEach((r,i)=>r.querySelectorAll('[data-index]').forEach(b=>{
+    b.dataset.index=i
+    if(b.dataset.act==='orderUp')b.disabled=i===0
+  }))
 }
 function toggleDock(){
   const hidden=$('#app').classList.toggle('hiddenPanel')

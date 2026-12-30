@@ -144,9 +144,11 @@ function connectionDialog(){
     token?'An MCP client running as your computer user can request the current song for up to an hour.':
     'Save your project, close Studio and run Connect-Codex.cmd in the studio folder. Reopen the project and enable this song.'
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
-  modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div><p>'+esc(info)+'</p>'+
+  modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div>'+
+    '<p><span class="songName">'+esc(project.name)+'</span> · '+esc(info)+'</p>'+
     '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure sections, tracks and mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+
-    '<p>Send uses your signed-in Codex account. Codex receives your messages, settings, track IDs, roles and measurements. Studio keeps audio and filenames local. Disconnecting clears the conversation and unsent draft. This connection retains up to 30 turns in memory.</p>'+
+    '<p class="accessNote"><b>Shared with your Codex account</b><br>Messages, track IDs, roles, mix settings, review selections and measurements.</p>'+
+    '<p class="accessNote"><b>Stays on this device</b><br>Audio and filenames. Studio holds up to 30 turns in memory. Disconnecting clears chat and the unsent draft.</p>'+
     '<div id="linkHealth"></div><div id="events"></div>'+
     '<div class="actions">'+(token?btn('close','','Back','line'):'')+options+'</div></div>')
   updateLink()

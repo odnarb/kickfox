@@ -75,16 +75,17 @@
 #aside .decisions h3{font-size:21px;letter-spacing:-.03em}
 #aside .decisions h4{color:var(--ink);font-size:15px;letter-spacing:0;text-transform:none;border-top:1px solid var(--outline);padding-top:18px;margin-top:4px}
 #aside .decisions p{overflow-wrap:anywhere}
-.exportScope{display:grid;grid-template-columns:max-content 1fr;margin:0 0 12px;font-size:13px;line-height:1.4}
-.exportScope>*{margin:0;padding:8px 0;border-bottom:1px solid var(--outline)}
-.exportScope dt{color:var(--muted)}
-.exportScope dd{text-align:right;padding-left:14px;overflow-wrap:anywhere;max-height:82px;overflow:auto}
-#dialog .exportNote{color:var(--aqua);font-size:13px}
-#filename{overflow-wrap:anywhere}
+.connection .songName{font-weight:600;color:var(--ink);max-width:100%;overflow-wrap:anywhere}
+.connection .linkTitle h3{margin:0;color:var(--aqua)}
+.connection .linkTitle{padding-bottom:12px;border-bottom:1px solid var(--outline)}
+.connection .permissions{background:transparent;border-block:1px solid var(--outline);padding:8px 0;border-radius:0}
+.connection .permissions svg{color:var(--aqua)}
+.connection .permissions div{font-size:13px;line-height:1.4}
+.connection .accessNote{font-size:13px;line-height:1.6}
+.connection #linkHealth{font:12px var(--mono)}
+.connection #events{max-height:135px;overflow:auto}
 @media(max-height:800px){
- dialog:has(.exportScope) .dlgHead{padding-block:10px}
- dialog:has(.exportScope) .dlgBody{padding-block:8px}
- dialog:has(.exportScope) .dlgBody p,dialog:has(.exportScope) .dlgBody label{margin-block:6px}
- dialog:has(.exportScope) .actions{margin-top:10px}
- .exportScope>*{padding-block:5px}
+ .connection .permissions{margin-block:10px}
+ .connection .permissions div{padding-block:4px}
+ .connection #events{max-height:64px;margin-bottom:8px}
 }
