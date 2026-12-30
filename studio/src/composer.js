@@ -26,7 +26,7 @@ function openComposer(create=false){
       <strong id="c-kind"></strong>
       ${button('prev','arrow-left','','Previous bar')}<select id="c-page" aria-label="Current bar"></select>${button('next','arrow-right','','Next bar')}
       ${button('duplicate','copy','Copy bar','Append a copy of the current bar')}${button('quantize','magnet','Quantize','Snap all note starts to grid')}${button('clear','trash-2','Clear bar','Clear notes starting in this bar')}
-      <output id="c-clock"></output>
+      <small id="c-counts"></small><output id="c-clock"></output>
     </div>
     <div id="c-board">
       <div id="c-beats"><span>4 / 4</span><div></div></div>
@@ -46,7 +46,7 @@ function openComposer(create=false){
       ${button('set','plus','','Set automation point')}${button('drop','minus','','Remove automation point')}
     </div>
     <div class="c-strip c-sound">
-      ${['tone','attack','depth'].map((k,i)=>'<label>'+['Filter','Attack','Vibrato'][i]+'<input id="c-'+k+'" type="range" min="0" max="100"></label>').join('')}
+      ${['tone','attack','depth'].map((k,i)=>'<label><span>'+['Filter','Attack','Vibrato'][i]+'<span aria-hidden="true" id="c-'+k+'Value"></span></span><input id="c-'+k+'" type="range" min="0" max="100"></label>').join('')}
       ${button('audition','headphones','Hear sound')}${button('reset','rotate-ccw','','Reset sound')}
     </div>
     <div id="c-importer" hidden><label>MIDI part<select id="c-part"></select></label><span id="c-message"></span>${button('load',null,'Load part','Replace current pattern with selected MIDI part','line')}</div>
@@ -80,6 +80,7 @@ function openComposer(create=false){
     if(engine.native)engine.retainSources()
     playing=false
     op('play').innerHTML=icon('play')+'Play'
+    op('play').setAttribute('aria-pressed','false')
   }
   function pause(){
     if(playing)cursor=clamp(engine.position/seconds(1)-lead,0,p.bars*bar)
@@ -135,6 +136,7 @@ function openComposer(create=false){
     })
     playing=true
     op('play').innerHTML=icon('pause')+'Pause'
+    op('play').setAttribute('aria-pressed','true')
   }
   function hear(note){
     if(playing)return
@@ -191,12 +193,24 @@ function openComposer(create=false){
     field('vel').value=note?.vel??velocity
     op('remove').disabled=!note
     field('hint').textContent=drums?'Tap to toggle · Shift for accent · Ctrl to select':'Drag to move or stretch · Right-click to erase'
-    rows.querySelectorAll('.c-note').forEach(el=>el.classList.toggle('chosen',+el.dataset.note===selected))
+    rows.querySelectorAll('.c-note').forEach(el=>{
+      const chosen=+el.dataset.note===selected
+      el.classList.toggle('chosen',chosen)
+      el.setAttribute('aria-pressed',String(chosen))
+    })
   }
+  function showSound(k){
+    const f=field(k),s=f.disabled?'Off':f.value+'%'
+    field(k+'Value').textContent=s
+    f.setAttribute('aria-valuetext',s)
+  }
+  for(const key of ['tone','attack','depth'])field(key).oninput=()=>showSound(key)
   function draw(center=false){
     const drums=p.voice==='drums',start=page*bar,end=start+bar
     for(const k of ['voice','bpm','bars','tone','attack','depth'])field(k).value=p[k]
     field('depth').disabled=drums
+    for(const k of ['tone','attack','depth'])showSound(k)
+    field('counts').textContent=p.notes.length+(drums?' hit':' note')+(p.notes.length===1?'':'s')+' · '+fmt(seconds(p.bars*bar))
     field('kind').textContent=drums?'Drum steps':'Piano roll'
     field('page').innerHTML=Array.from({length:p.bars},(_,i)=>'<option value="'+i+'">Bar '+(i+1)+'</option>').join('')
     field('page').value=page
@@ -209,7 +223,9 @@ function openComposer(create=false){
     p.notes.forEach((n,i)=>{
       if(n.at>=end||n.at+n.len<=start)return
       const x=Math.max(n.at,start),w=Math.min(n.at+n.len,end)-x
-      const el='<button data-note="'+i+'" aria-label="'+title(n.key)+' at tick '+n.at+' velocity '+n.vel+'" class="c-note" style="left:'+(x-start)/bar*100+'%;width:'+w/bar*100+'%;--strength:'+(n.vel/127)+'">'+(drums&&n.vel>=115?'•':'')+'<i></i></button>'
+      const label=title(n.key)+' at tick '+n.at+' velocity '+n.vel
+      const content=drums?(n.vel>=115?'•':''):'<span>'+title(n.key)+'</span>'
+      const el='<button data-note="'+i+'" aria-label="'+label+'" title="'+label+' · '+n.len+' ticks" class="c-note" style="left:'+(x-start)/bar*100+'%;width:'+w/bar*100+'%;--strength:'+(n.vel/127)+'">'+content+'<i></i></button>'
       notes.set(n.key,(notes.get(n.key)||'')+el)
     })
     board.classList.toggle('drums',drums)
@@ -476,6 +492,7 @@ function openComposer(create=false){
   })
   rows.onpointercancel=()=>{dragNote=null;draw()}
   root.onkeydown=guard(e=>{
+    if(e.defaultPrevented||e.isComposing||e.keyCode===229)return
     const k=e.key.toLowerCase(),input=e.target.matches('input,select')
     if(input&&k==='enter'){e.preventDefault();e.stopPropagation();e.target.blur();return}
     if(input)return

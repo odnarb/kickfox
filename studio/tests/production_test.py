@@ -102,8 +102,17 @@ def exercise(page, args):
         page.wait_for_timeout(100)
         # Exercise the production UI with a synthetic two-channel capture.
         page.click('#productionActions [data-act=record]')
-        page.fill('#audioArmed','1,2')
+        expect(page.locator('#deviceApply')).to_be_enabled()
+        page.fill('#audioArmed','1,1')
+        expect(page.locator('#deviceApply')).to_be_disabled()
+        expect(page.locator('#takeLimit')).to_contain_text('different input numbers')
+        page.click('[data-arm="1, 2"]')
+        expect(page.locator('#audioArmed')).to_have_value('1, 2')
+        expect(page.locator('#takeLimit')).to_contain_text('2 armed')
+        assert state("!window.lastCapture")
         page.click('#deviceApply')
+        expect(page.locator('#liveInput kbd').first).to_have_text('-12.0')
+        expect(page.locator('#liveInput kbd').last).to_have_text('-6.0')
         page.click('#takeStop')
         until("!dialog.open && mix.tracks.length===4")
         assert state("mix.tracks[2].start===mix.tracks[3].start && mix.tracks[3].out===.1")
@@ -114,6 +123,39 @@ def exercise(page, args):
         state("historyMove(true)")
         assert state("mix")==original and state("activeMedia().size===1")
         print("Two-channel capture UI and one-step undo passed using simulated inputs.")
+        # Exercise the chooser without a plug-in install or a local stem model.
+        page.set_viewport_size({"width":860,"height":720})
+        state("stemDialog({stems:true})")
+        for option in page.locator('input[name=stem]').all():
+            option.uncheck()
+        expect(page.locator('#capacity')).to_contain_text('Choose at least one part')
+        expect(page.locator('#processGo')).to_be_disabled()
+        page.locator('input[name=stem]').first.check()
+        expect(page.locator('#processGo')).to_be_enabled()
+        page.keyboard.press('Escape')
+        state("""() => {
+            window.originalAudioJob=audioJob
+            audioJob=async()=>({json:async()=>({
+                effects:['Fixture'],parameters:Array.from({length:12},(_,id)=>({
+                  id,name:id===0?'Gain':'Frequency '+id,value:0.25
+                }))
+            })})
+            effectsDialog({effects:[{name:'Fixture',key:'demo'}]})
+        }""")
+        page.click('#processGo')
+        page.fill('#fxSearch','gain')
+        expect(page.locator('#fxParams input:visible')).to_have_count(1)
+        page.locator('#fxParams input:visible').fill('0.324')
+        expect(page.locator('#fxParams output:visible')).to_have_text('32.4%')
+        page.fill('#fxSearch','unavailable')
+        expect(page.locator('#fxEmpty')).to_be_visible()
+        page.fill('#fxSearch','')
+        expect(page.locator('#fxParams input').first).to_have_value('0.324')
+        assert state("dialog.scrollHeight<=dialog.clientHeight+1 && dialog.scrollWidth<=dialog.clientWidth+1")
+        page.keyboard.press('Escape')
+        state("() => {audioJob=originalAudioJob;delete window.originalAudioJob}")
+        assert state("mix")==original
+        page.set_viewport_size({"width":1440,"height":900})
         if args.fixture:
             tool('fx')
             page.click('#processGo')

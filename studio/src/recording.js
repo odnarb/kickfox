@@ -29,30 +29,41 @@ async function deviceDialog(recording){
   if(recording){canEdit();engine.pause()}
   const start=engine.position
   modal(recording?'Record inputs':'Audio settings',
-    '<div class="two"><label>Driver<select id="audioDriver"><option value="wasapi">WASAPI</option><option value="asio">ASIO</option></select></label>'+
+    '<section id="devicePlan"><div class="two"><label>Driver<select id="audioDriver"><option value="wasapi">WASAPI</option><option value="asio">ASIO</option></select></label>'+
     '<label>Buffer<select id="audioBuffer">'+[0,32,64,128,256,512,1024,2048,4096].map(n=>'<option value="'+n+'">'+(n?n+' samples':'Automatic')+'</option>').join('')+'</select></label></div>'+
-    '<label>Stereo output<select id="audioOut"></select></label><label>Recording input<select id="audioIn"></select></label>'+
-    (recording?'<label>Arm input channels<input id="audioArmed" value="1" placeholder="1, 2, 3, 4"></label>'+
-      '<p>Separate channel numbers with commas. Each becomes a mono track at '+fmt(start)+'. Playback and input monitoring stay off.</p><p id="takeLimit"></p>':'')+
-    '<p id="audioStatus" role="status">Looking for audio devices…</p><div class="actions">'+
-    (recording?'':btn('help','keyboard','Help and shortcuts','line'))+
-    '<button class="primary" id="deviceApply" disabled>'+(recording?'Start recording':'Apply')+'</button></div>')
+    '<div class="two"><label>Stereo output<select id="audioOut"></select></label><label>Recording input<select id="audioIn"></select></label></div>'+
+    '<p id="audioStatus" role="status">Looking for audio devices…</p>'+
+    (recording?'<section class="armPanel"><div class="armHead"><h3>Record at '+fmt(start)+'</h3><small>Mono · 48 kHz · 24-bit</small></div>'+
+      '<div class="armControls"><label>Input numbers<input id="audioArmed" value="1" aria-describedby="takeLimit" placeholder="1, 2, 3, 4"></label>'+
+      '<button class="line" data-arm="1">Input 1</button><button class="line" data-arm="1, 2">Inputs 1 + 2</button></div>'+
+      '<p id="takeLimit" role="status"></p><small>Separate inputs with commas for individual tracks. Playback and monitoring stay off.</small></section>':'')+
+    '<div class="actions">'+
+    (recording?btn('close','','Cancel','line'):btn('help','keyboard','Help and shortcuts','line'))+
+    '<button class="primary" id="deviceApply" disabled>'+(recording?icon('circle-dot')+'Start recording':'Apply')+'</button></div></section>')
+  dialog.classList.add('deviceDialog')
   const driver=$('#audioDriver'),buffer=$('#audioBuffer'),output=$('#audioOut'),input=$('#audioIn')
   const status=$('#audioStatus'),apply=$('#deviceApply'),armed=$('#audioArmed')
   const visible=()=>dialog.open&&apply.isConnected
   const asio=()=>driver.value==='asio'
   function update(){
     if(asio())input.value=output.value
-    if(recording){
-      try{
-        const plan=recordingPlan(armed.value,start)
-        $('#takeLimit').textContent=plan.armed.length+' armed · Up to '+fmt(plan.capacity/48000,0)+' per take'
-      }catch(e){$('#takeLimit').textContent=e.message}
+    apply.disabled=output.disabled||(asio()&&!output.value)||(recording&&!input.value)
+    if(!recording)return
+    const hint=$('#takeLimit')
+    try{
+      const plan=recordingPlan(armed.value,start)
+      armed.setAttribute('aria-invalid','false')
+      hint.textContent=!input.value?'Choose a recording input to arm channels.':
+        plan.armed.length+' armed · Up to '+fmt(plan.capacity/48000,0)+' per take'
+    }catch(e){
+      armed.setAttribute('aria-invalid','true')
+      hint.textContent=e.message
+      apply.disabled=true
     }
-    apply.disabled=(asio()&&!output.value)||(recording&&!input.value)
   }
   async function refresh(initial=false){
     driver.disabled=apply.disabled=output.disabled=input.disabled=true
+    status.textContent='Looking for audio devices…'
     try{
       const s=await engine.request('audioSettings',initial?{}:{asio:asio()})
       if(!visible())return
@@ -71,12 +82,20 @@ async function deviceDialog(recording){
   }
   driver.onchange=()=>refresh().catch(error)
   output.onchange=input.onchange=update
-  if(armed)armed.oninput=update
+  if(armed){
+    armed.oninput=update
+    for(const button of $$('[data-arm]'))button.onclick=()=>{
+      armed.value=button.dataset.arm
+      armed.focus()
+      update()
+    }
+  }
   apply.onclick=async()=>{
     try{
       const plan=recording?recordingPlan(armed.value,start):null
       const config={asio:asio(),buffer:+buffer.value,output:output.value,input:input.value}
       apply.disabled=driver.disabled=output.disabled=input.disabled=buffer.disabled=true
+      for(const el of $$('#audioArmed,[data-arm]'))el.disabled=true
       engine.pause()
       await engine.request('configureAudio',config)
       if(!visible())return
@@ -88,6 +107,8 @@ async function deviceDialog(recording){
       if(!visible())return
       apply.disabled=driver.disabled=output.disabled=buffer.disabled=false
       input.disabled=asio()
+      for(const el of $$('#audioArmed,[data-arm]'))el.disabled=false
+      update()
       error(e)
     }
   }
@@ -95,10 +116,11 @@ async function deviceDialog(recording){
 }
 
 function recordingDialog({armed,capacity},start,initial){
-  modal('Recording at '+fmt(start),'<h2 id="takeTime">00:00.00</h2><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
-    armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞ dB</kbd></div>').join('')+
+  modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
+    armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞</kbd></div>').join('')+
     '<p>Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
-    '<div class="actions"><button id="takeDiscard" class="line">Discard</button><button class="primary" id="takeStop" autofocus>Stop and keep</button></div>')
+    '<div class="actions"><button id="takeDiscard" class="line">Discard</button><button class="primary" id="takeStop" autofocus>Stop and keep</button></div></section>')
+  dialog.classList.add('deviceDialog')
   const stop=$('#takeStop'),discard=$('#takeDiscard'),rows=$$('#dialog .listrow')
   const time=$('#takeTime'),status=$('#takeStatus')
   let timer,finishing=false
@@ -161,7 +183,8 @@ function recordingDialog({armed,capacity},start,initial){
       rows.forEach((row,i)=>{
         const peak=s.levels[i]
         row.querySelector('i').style.width=clamp((db(peak)+60)*100/60,0,100)+'%'
-        row.querySelector('kbd').textContent=peak>=1?'CLIP':peak?dbText(db(peak)):'−∞ dB'
+        if(peak>=1)row.classList.add('clipped')
+        row.querySelector('kbd').textContent=row.classList.contains('clipped')?'CLIP':peak?db(peak).toFixed(1):'−∞'
       })
       timer=setTimeout(poll,80)
     }catch(e){if(!finishing)finish(true,e.message)}

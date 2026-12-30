@@ -38,6 +38,11 @@ with sync_playwright() as pw:
     action("mastering").click()
     expect(el("#kfBands i")).to_have_count(31)
     expect(el("#bandLevel")).to_contain_text("1 kHz")
+    expect(el(".kfSource")).to_contain_text("Working mix · 00:35.00")
+    expect(el(".kfSource")).to_contain_text("2 audible · 0 solo · 0 muted")
+    expect(el("#gainReason")).to_contain_text("Target −14.0 LUFS")
+    expect(el("#gainReason")).to_contain_text("Estimate")
+    assert js("dialog.scrollHeight<=dialog.clientHeight+1")
     el("#kfBands").press("End")
     expect(el("#bandLevel")).to_contain_text("20 kHz")
     el("#kfBands").press("Home")
@@ -49,6 +54,7 @@ with sync_playwright() as pw:
     el("#masterPreview").click()
     page.wait_for_function("proposal!==null")
     assert js("mix") == original
+    assert js("proposal.note.includes('Target −14.0 LUFS') && proposal.note.includes('Ceiling −1.0 dBTP')")
     assert js("""!engine.playing && proposal.edits.length===1 && proposal.edits[0].key==='master' &&
         Math.abs(proposal.measurement.b.lufs+14)<.1 && proposal.measurement.b.truePeak<=-1""")
     action("reject").click()
@@ -86,6 +92,8 @@ with sync_playwright() as pw:
     action("mastering").click()
     expect(el("#masterPreview")).to_be_disabled()
     expect(el("#gainReason")).to_contain_text("audible")
+    expect(el("#masterSample")).to_have_text("—")
+    expect(el("#masterTrue")).to_have_text("—")
     assert not errors, errors
     print("Mastering spectrum, target, ceiling, guard, review, undo, staleness and silence passed.")
     browser.close()

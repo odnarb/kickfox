@@ -48,16 +48,21 @@
 
   function levelPanel(panel, before, initial){
     const reading=(name,value,unit,id)=>'<div><small>'+name+'</small><div><b id="'+id+'">'+level(value)+'</b> '+unit+'</div></div>'
-    panel.innerHTML='<div class="kfReadings">'+
+    const solos=initial.tracks.filter(t=>t.solo).length, muted=initial.tracks.filter(t=>t.mute).length
+    const heard=initial.tracks.filter(t=>!t.mute&&(!solos||t.solo))
+    panel.innerHTML='<div class="kfSource"><b>Working mix · '+fmt(dur(initial))+'</b>'+
+      '<span>'+heard.length+' audible · '+solos+' solo · '+muted+' muted</span>'+
+      '<span>Peak guard '+(initial.limit?'on':'off')+'</span></div>'+
+      '<div class="kfReadings">'+
       reading('Integrated loudness',before.lufs,'LUFS','masterLUFS')+
-      reading('Sample peak',before.truePeak==null?null:before.peak,'dBFS','masterSample')+
+      reading('Sample peak',before.peak<=-120?null:before.peak,'dBFS','masterSample')+
       reading('True peak · 4× estimate',before.truePeak,'dBTP','masterTrue')+'</div>'+
       '<div class="kfSpectrum"></div>'+
       '<div class="kfControls">'+control('targetLUFS','Loudness target','LUFS',-14,-36,-5)+
       control('targetTP','Peak ceiling','dBTP',-1,-12,0)+'</div>'+
       '<div class="kfAction"><div><b id="gainChoice"></b><p id="gainReason" role="status"></p></div>'+
       '<button id="masterPreview" class="primary">Preview gain</button></div>'+
-      '<small>Whole song · Peak guard '+(initial.limit?'on':'off')+' · Checks the rendered level before preview.</small>'
+      '<small>Full song · Measured before encoding. Preview checks the rendered gain against both targets.</small>'
     plot(panel.querySelector('.kfSpectrum'),before.spectrum)
   }
 
@@ -104,10 +109,13 @@
       function refresh(){
         button.disabled=true
         $('#error').hidden=true
-        $('#masterTrue').classList.toggle('kfHigh',peak.validity.valid&&before.truePeak!=null&&before.truePeak>peak.valueAsNumber)
+        const over=peak.validity.valid&&Number.isFinite(before.truePeak)&&before.truePeak>peak.valueAsNumber
+        $('#masterTrue').classList.toggle('kfHigh',over)
+        $('#masterTrue').parentElement.previousElementSibling.textContent=over?'True peak est. · Over ceiling':'True peak · 4× estimate'
         choice.textContent='Master gain unchanged'
         if(!Number.isFinite(before.lufs)||!Number.isFinite(before.truePeak)){
-          hint.textContent='Use at least 0.4 seconds of audible material to target loudness.'
+          hint.textContent=!Number.isFinite(before.lufs)?'Use at least 0.4 seconds of audible material to target loudness.':
+            'True peak unavailable. A reading is required to check the ceiling.'
           return
         }
         if(!loud.validity.valid||!peak.validity.valid){
@@ -122,7 +130,7 @@
         }
         button.disabled=false
         choice.textContent='Master gain '+dbText(initial.master)+' → '+dbText(gain)
-        hint.textContent='Estimated '+level(before.lufs+gain-initial.master,1)+' LUFS. '+reason
+        hint.textContent='Target '+level(goal,1)+' LUFS · Estimate '+level(before.lufs+gain-initial.master,1)+' LUFS. '+reason
         return {goal,ceiling,gain}
       }
       for(const field of [loud,peak]){
@@ -149,9 +157,9 @@
               throw Error('The preview is too quiet to measure reliably.')
             if(after.truePeak<=plan.ceiling){
               const missed=Math.abs(after.lufs-plan.goal)>.1
-              const note='Initial preview measured '+level(after.lufs)+' LUFS and '+level(after.truePeak)+' dBTP. '+
-                (missed?'The '+level(plan.goal,1)+' LUFS target was limited by headroom, processing or gain range. ':'')+
-                'Only master gain changes.'
+              const note='Target '+level(plan.goal,1)+' LUFS · Initial preview '+level(after.lufs)+' LUFS. '+
+                'Ceiling '+level(plan.ceiling,1)+' dBTP · Measured '+level(after.truePeak)+' dBTP. '+
+                (missed?'Loudness was limited by headroom, processing or gain range.':'Only master gain changes.')
               dialog.close()
               proposalStart({mix:next,source:'Mastering',title:'Master gain',note,measurement:{a:before,b:after}},false)
               return

@@ -7,16 +7,62 @@
 @media(max-width:1060px){#bar h2,#bar h2+.divider{display:none}}
 @media(max-width:760px){#productionActions{padding-left:0;margin:0;border:none}#productionActions button:not([data-act=produce]){display:none}}
 @media(max-width:480px){#productionActions{display:none}}
-.production-tools{display:grid;gap:0}
-.production-tools button{display:grid;grid-template-columns:32px 1fr 20px;text-align:left;white-space:normal;gap:8px;padding:14px 6px;height:auto;border-bottom:1px solid var(--outline);border-radius:0}
-.production-tools button:last-child{border-bottom:0}
-.production-tools button>svg:first-child{color:var(--aqua);width:22px;height:22px}
-.production-tools button:nth-child(n+4)>svg:first-child{color:#baa6ff}
+/* Group production actions by the material they affect. */
+dialog.productionMenu{width:min(740px,94vw)}
+.productionMenu .dlgBody{padding:0 22px 8px}
+.production-tools section{display:grid;grid-template-columns:154px 1fr;gap:18px;align-items:start;padding:10px 0;border-bottom:1px solid var(--outline)}
+.production-tools section:last-child{border:0}
+.production-tools h3{padding:12px 0;font-size:15px;min-width:0}
+.production-tools small{display:block;font:13px/1.45 var(--face);letter-spacing:normal;color:var(--muted);margin-top:3px}
+.production-tools h3 small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.production-tools button{display:grid;grid-template-columns:28px 1fr 18px;width:100%;text-align:left;white-space:normal;gap:8px;padding:10px 12px;height:auto;font:600 14px/1.35 var(--face);color:var(--ink)}
+.production-tools button>svg:first-child{color:var(--aqua);width:21px;height:21px}
+.production-tools [data-tool=capture]>svg:first-child{color:#ff876c}
+.production-tools section:nth-child(2) button>svg:first-child{color:#b3a0fc}
+.production-tools section:nth-child(3) button>svg:first-child{color:var(--fire)}
 .production-tools button>svg:last-child{color:var(--soft)}
-.production-tools small{display:block;font:13px/1.4 'Segoe UI',sans-serif;color:var(--muted);margin-top:3px}
-#process-progress{color:var(--aqua);font-family:var(--mono);font-size:12px}
-#fxParams{max-height:38vh;overflow-y:auto}
-#fxParams label{display:grid;grid-template-columns:1fr minmax(120px,2fr) 62px;align-items:center;gap:10px}
-#fxParams output{text-align:right;font-family:var(--mono)}
-#layerList .listrow{display:flex;gap:8px;align-items:center}
-#layerList b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#process-progress{color:var(--aqua);font:13px var(--mono)}
+.clipScope,.armHead{display:flex;align-items:center;gap:10px}
+.clipScope{margin-bottom:16px;padding-bottom:13px;border-bottom:1px solid var(--outline);color:var(--aqua)}
+.clipScope b{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.clipScope small,.armHead small{margin-left:auto;flex:none;font:12px var(--mono)}
+.stemOptions{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}
+.stemOptions label.pair{padding:9px;margin:0;border-radius:6px}
+.stemOptions label:has(:checked){background:color-mix(in srgb,var(--aqua) 8%,transparent);color:var(--ink)}
+.stemOptions input{accent-color:var(--aqua)}
+#capacity{font-size:13px}
+dialog:has(#fxParams){width:min(640px,94vw)}
+#fxParams{max-height:min(38vh,calc(85dvh - 390px));overflow-y:auto;margin:10px 0}
+#fxParams label{display:grid;grid-template-columns:1fr minmax(120px,1.5fr) 62px;align-items:center;gap:10px;padding:8px 5px;margin:0;border-bottom:1px solid var(--outline)}
+#fxParams input{margin:0;height:24px}
+#fxParams output{text-align:right;font:13px var(--mono);color:var(--aqua)}
+#layerList b{max-width:none}
+#layerList button[data-active=true]{color:var(--aqua);border-color:currentColor}
+/* Device selection never activates a stream. */
+dialog.deviceDialog{width:min(620px,94vw)}
+#devicePlan label{margin:0 0 14px}
+#devicePlan select{padding-right:24px;text-overflow:ellipsis}
+#devicePlan .two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#devicePlan .armPanel{border-top:1px solid var(--outline);padding:16px 0}
+.armControls{display:flex;gap:8px;align-items:end;margin-top:12px}
+#devicePlan .armControls label{flex:1;margin:0}
+#devicePlan .armControls button{height:40px}
+#devicePlan .armControls input{font-family:var(--mono)}
+#devicePlan [aria-invalid=true]{border-color:var(--fire)}
+#devicePlan #takeLimit{font-size:14px;font-weight:600;color:var(--aqua);margin:9px 0 3px}
+#devicePlan:has(#deviceApply:disabled) #takeLimit{color:#ffb597}
+#audioStatus,#takeStatus{font-size:13px;margin-top:0}
+#devicePlan .actions{padding-top:14px;border-top:1px solid var(--outline);margin:0}
+#takeTime{font:600 26px var(--mono);color:var(--fire)}
+#takeTime:before{content:'';display:inline-block;width:11px;height:11px;margin-right:10px;background:#ff795f;border-radius:50%;vertical-align:middle}
+#liveInput .listrow{padding-block:10px}
+#liveInput .meter{height:9px;margin:0 14px;container-type:inline-size}
+#liveInput .meter i{background-size:100cqw 100%;width:0}
+#liveInput kbd{width:54px;text-align:right;font:14px var(--mono)}
+#liveInput .clipped kbd{color:#ff997e}
+@media(max-height:820px){
+ .production-tools section{padding:6px 0}
+ .production-tools button{padding-block:7px}
+ .deviceDialog .dlgBody{padding-block:14px}
+ #liveInput .listrow{padding-block:6px}
+}

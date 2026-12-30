@@ -1,7 +1,9 @@
 /* Native master output, separate from the monitor-only A/B trim. */
 .masterTools>div:has([data-act=mastering]){display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:275px}
 .masterTools #analysis{flex-basis:100%;margin:0}
-dialog.kfMasterDialog{width:min(670px,94vw)}
+dialog.kfMasterDialog{width:min(720px,94vw);max-height:94dvh}
+.kfSource{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;color:var(--secondary);font-size:13px;padding-bottom:12px;border-bottom:1px solid var(--outline)}
+.kfSource b{font-weight:600;color:var(--ink)}
 .kfMasterDialog .dlgBody{padding:18px 24px 21px}
 #kfMaster{display:grid;gap:16px}
 #kfMaster .kfReadings{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
@@ -11,19 +13,19 @@ dialog.kfMasterDialog{width:min(670px,94vw)}
 .kfReadings b{font:600 24px var(--mono);letter-spacing:-.035em;color:var(--ink)}
 .kfReadings #masterLUFS{color:var(--aqua)}
 .kfReadings .kfHigh{color:#ff996e}
-.kfSpectrum{background:var(--shade);border:1px solid var(--outline);border-radius:10px;padding:13px 16px 10px}
+.kfSpectrum{background:var(--inset);border:1px solid var(--outline);border-radius:6px;padding:13px 16px 10px}
 .kfSpectrumHead{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
 .kfSpectrumHead output{font:13px var(--mono);color:var(--aqua)}
 .kfScope{display:grid;grid-template-columns:29px 1fr;grid-template-rows:clamp(95px,16vh,160px) auto;gap:9px 0;margin:18px 0 9px}
 .kfAxis,.kfFreq{display:flex;justify-content:space-between;color:var(--muted);font:11px var(--mono)}
 .kfAxis{flex-direction:column;line-height:1px}
 .kfFreq{grid-column:2}
-#kfBands{display:flex;gap:clamp(1px,.3vw,4px);align-items:flex-end;cursor:crosshair;background:linear-gradient(#253450 1px,transparent 1px) top / 100% calc(100% / 3);border-bottom:1px solid var(--outline)}
+#kfBands{display:flex;gap:clamp(1px,.3vw,4px);align-items:flex-end;cursor:crosshair;background:linear-gradient(var(--outline) 1px,transparent 1px) top / 100% calc(100% / 3);border-bottom:1px solid var(--outline)}
 #kfBands i{position:relative;flex:1;height:100%}
-#kfBands i:after{content:"";position:absolute;inset:auto 0 0;height:var(--height);background:linear-gradient(#66dfd0,#4b8cc3);border-radius:2px 2px 0 0}
+#kfBands i:after{content:"";position:absolute;inset:auto 0 0;height:var(--height);background:linear-gradient(var(--aqua),#378d82);border-radius:2px 2px 0 0}
 #kfBands i.selected{background:#f7ae8112}
-#kfBands i.selected:after{background:linear-gradient(#fec594,#ff794d)}
-#kfBands:focus-visible{outline:2px solid #fdb391;outline-offset:3px}
+#kfBands i.selected:after{background:linear-gradient(#ffc59b,var(--fire))}
+#kfBands:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .kfControls{display:grid;grid-template-columns:1fr 1fr;gap:30px}
 .kfTarget{display:flex;align-items:center;gap:7px;margin-bottom:4px}
 .kfTarget label{margin:0 auto 0 0;font:13px var(--face)}
@@ -31,7 +33,16 @@ dialog.kfMasterDialog{width:min(670px,94vw)}
 .kfTarget input:invalid{border-color:var(--fire)}
 .kfControls input[type=range]{margin-inline:0}
 .kfAction{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:16px;border-top:1px solid var(--outline)}
-#kfMaster .kfAction p{font-size:13px;margin:3px 0 0}
+#kfMaster .kfAction p{font-size:13px;margin:3px 0 0;color:var(--secondary)}
+#kfMaster .kfControls input[type=range]{height:24px}
+@media(max-height:820px){
+  .kfMasterDialog .dlgBody{padding:14px 20px}
+  .kfMasterDialog .dlgHead{padding-block:8px}
+  #kfMaster{gap:10px}
+  .kfScope{grid-template-rows:clamp(84px,14vh,110px) auto}
+  .kfSource{padding-bottom:10px}
+  .kfAction{padding-top:10px}
+}
 @media(max-width:620px){
   .kfMasterDialog .dlgBody{padding:15px}
   #kfMaster{gap:11px}

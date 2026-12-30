@@ -6,15 +6,20 @@ function openProduction(){
   const t=channel()
   const pattern=media.get(t?.media)?.pattern
   const tool=(key,glyph,title,desc,disabled=false)=>'<button data-tool="'+key+'" '+(disabled?'disabled':'')+'>'+icon(glyph,20)+'<span>'+title+'<small>'+desc+'</small></span>'+icon('chevron-right')+'</button>'
+  const section=(name,detail,items)=>'<section><h3>'+name+'<small title="'+esc(detail)+'">'+esc(detail)+'</small></h3><div>'+items+'</div></section>'
   modal('Production tools','<div class="production-tools">'+
-    tool('new','piano','New pattern','Piano roll, drum kit, MIDI and automation')+
-    (pattern?tool('pattern','chart-spline','Edit selected pattern',esc(t.name)):'')+
-    (engine.native?tool('capture','circle-dot','Record inputs','Arm up to eight inputs as separate tracks'):'')+
-    tool('sequence','workflow','Arrange sections','Sequence clips by energy or use a local model',mix.tracks.length<2)+
-    tool('parts','layers','Separate stems','Drums, bass, vocals and other instruments',!t)+
-    tool('fx','plug','VST3 effects','Process the selected clip with an installed effect',!t)+
-    tool('mastering','chart-spline','Mastering','Spectrum, true peak and loudness target',!t)+
-    tool('finish','gauge','Mix and master','Balance tracks and match a loudness target',!t)+'</div>')
+    section('Create','New tracks',
+      tool('new','piano','New pattern','Piano roll, drum steps and MIDI')+
+      (engine.native?tool('capture','circle-dot','Record inputs','Up to eight mono tracks'):'')+
+      (pattern?tool('pattern','chart-spline','Edit pattern','Selected track · Notes and automation'):''))+
+    section('Selected clip',t?t.name+' · '+fmt(span(t)):'Select a clip first',
+      tool('parts','layers','Separate stems','Drums, bass, vocals and other parts',!t)+
+      tool('fx','plug','VST3 effects','Render a clip with an installed effect',!t))+
+    section('Working mix',mix.tracks.length+(mix.tracks.length===1?' track · ':' tracks · ')+fmt(dur(mix)),
+      tool('sequence','workflow','Arrange sections',mix.tracks.length<2?'Add a second track to arrange':'Order clips and blend transitions',mix.tracks.length<2)+
+      tool('mastering','chart-spline','Mastering','Spectrum, loudness and peak ceiling',!t)+
+      tool('finish','gauge','Mix and master','Balance tracks and target loudness',!t))+'</div>')
+  dialog.classList.add('productionMenu')
   dialog.querySelectorAll('[data-tool]').forEach(b=>b.onclick=async()=>{
     try{
       const action=b.dataset.tool
@@ -25,7 +30,7 @@ function openProduction(){
       if(action==='finish')return masterDialog()
       if(action==='sequence')return sequenceDialog()
       if(span(t)<.1||span(t)>900)throw Error('Choose a clip between 0.1 seconds and 15 minutes.')
-      if(!token)return modal('Desktop helper required','<p>Save your project, then open Start-Studio.cmd. The local helper runs effects and stem separation on this computer.</p>')
+      if(!token)return toolNotice('Desktop helper required','Save your project, then open Start-Studio.cmd. The local helper runs effects and stem separation on this computer.')
       await processing('Checking local tools',async job=>{
         const info=await (await bridge('production',{signal:job.signal})).json()
         if(job.live())action==='parts'?stemDialog(info):effectsDialog(info)
@@ -34,6 +39,12 @@ function openProduction(){
   })
 }
 const jobButton=label=>'<div class="actions"><button data-act="produce" class="line">Back</button><button id="processGo" class="primary">'+label+'</button></div>'
+function toolNotice(title,detail){
+  modal(title,'<p role="status">'+esc(detail)+'</p><div class="actions">'+btn('produce','arrow-left','Back to tools','line')+'</div>')
+}
+function clipScope(track){
+  return '<div class="clipScope">'+icon('audio-lines')+'<b>'+esc(track.name)+'</b><small>'+fmt(span(track))+' · Before mix effects</small></div>'
+}
 async function processing(title,work){
   const ctrl=new AbortController(),rev=mixRevision
   modal(title,'<progress></progress><p id="process-progress" role="status">Processing locally…</p>'+btn('close','','Cancel','line'))
@@ -89,8 +100,8 @@ function masterDialog(){
       }
       if(!job.live())return
       if(!diffEdits(next).length)throw Error('The current mix already matches these settings.')
-      const note='Target '+goal+' LUFS · Measured '+b.lufs.toFixed(1)+' LUFS · '+b.peak.toFixed(1)+' dBFS sample peak.'+
-        (Math.abs(goal-b.lufs)>.5?' The target is outside the available gain range.':'')
+      const note='Target '+goal+' LUFS · Initial preview '+b.lufs.toFixed(1)+' LUFS · '+b.peak.toFixed(1)+' dBFS sample peak.'+
+        (Math.abs(goal-b.lufs)>.5?' The preview missed the target. Review the peak guard and available gain.':'')
       dialog.close()
       proposalStart({mix:next,source:model?'Ollama · '+model:'Local analysis',title:balance?'Mix and master':'Mastering',note,measurement:{a,b}},false)
     })
@@ -157,17 +168,17 @@ async function audioJob(job,kind,options,source){
 }
 function stemDialog(info){
   const track=channel()
-  if(!info.stems)return modal('Separate stems','<p>The local Demucs model is missing. Follow the stem setup in Studio’s README, then reopen the launcher.</p>')
+  if(!info.stems)return toolNotice('Separate stems','The local Demucs model is missing. Follow the stem setup in PRODUCTION.md, then reopen the launcher.')
   const choices=[['drums','Drums'],['bass','Bass'],['vocals','Vocals'],['other','Other instruments']]
-  modal('Separate stems','<p>Demucs will process '+esc(track.name)+' · '+fmt(span(track))+' on this computer. Each part is an estimate and may contain bleed.</p>'+
+  modal('Separate stems',clipScope(track)+'<p>Choose parts to extract locally with Demucs. Each estimate may contain bleed.</p><div class="stemOptions">'+
     choices.map(([v,n])=>'<label class="pair"><input type="checkbox" name="stem" value="'+v+'" checked>'+n+'</label>').join('')+
-    '<p id="capacity"></p>'+jobButton('Separate and review'))
+    '</div><p id="capacity" role="status"></p>'+jobButton('Separate and review'))
   const parts=()=>$$('input[name=stem]:checked').map(el=>el.value)
   function budget(){
     const count=parts().length,size=count*(Math.ceil(span(track)*48000)*4+44)/1048576
     const available=192-[...activeMedia().values()].reduce((n,m)=>n+m.raw.byteLength/1048576,0)
     const valid=count>0&&size<=available&&Math.max(mix.tracks.length,activeMedia().size)+count<=64
-    $('#capacity').textContent=size.toFixed(1)+' MB · '+available.toFixed(1)+' MB available.'+(valid?' Separation can take several minutes.':' Select fewer parts or a shorter clip.')
+    $('#capacity').textContent=size.toFixed(1)+' MB · '+available.toFixed(1)+' MB available.'+(!count?' Choose at least one part.':valid?' Separation can take several minutes.':' Select fewer parts or a shorter clip.')
     $('#processGo').disabled=!valid
   }
   $$('input[name=stem]').forEach(el=>el.onchange=budget);budget()
@@ -200,20 +211,36 @@ function extractStem(bytes,count,index,frames){
   return result
 }
 function effectsDialog(info){
-  if(!info.effects.length)return modal('VST3 effects','<p>No installed effects found. Install a trusted x64 VST3 effect in Common Files / VST3, then reopen this panel.</p>')
+  if(!info.effects.length)return toolNotice('VST3 effects','No installed effects found. Install a trusted x64 VST3 effect in Common Files / VST3, then reopen this panel.')
   const track=channel()
-  modal('VST3 effects','<p>Choose a trusted stereo effect. The effect runs in its own local process with your Windows permissions.</p>'+
+  modal('VST3 effects',clipScope(track)+'<p>Choose a trusted stereo effect. The effect runs in its own local process with your Windows permissions.</p>'+
     '<label>Installed effect<select id="fxChoose">'+info.effects.map(v=>'<option value="'+esc(v.key)+'">'+esc(v.name)+'</option>').join('')+'</select></label>'+jobButton('Load controls'))
   const load=(key,index)=>processing('Opening effect',async job=>{
     const res=await audioJob(job,'inspect',{key,index})
     const data=await res.json()
     if(!job.live())return
-    modal('VST3 effects','<label>Effect<select id="fxSlot">'+data.effects.map((v,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>'+
-      '<p>Set normalized controls, then preview the rendered clip. The result keeps the original length and mix settings.</p>'+
-      '<div id="fxParams">'+data.parameters.map(p=>'<label>'+esc(p.name)+'<input type="range" min="0" max="1" step=".001" value="'+Number(p.value)+'" data-fx="'+Number(p.id)+'"><output>'+Math.round(p.value*100)+'%</output></label>').join('')+'</div>'+jobButton('Render preview'))
+    modal('VST3 effects',clipScope(track)+'<label>Effect<select id="fxSlot">'+data.effects.map((v,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>'+
+      '<p>Normalized controls · Clip length and mix settings stay unchanged.</p>'+
+      (data.parameters.length>6?'<input type="search" id="fxSearch" aria-label="Filter effect controls" placeholder="Filter controls…">':'')+
+      '<div id="fxParams">'+data.parameters.map(p=>'<label><span>'+esc(p.name)+'</span><input type="range" min="0" max="1" step=".001" value="'+Number(p.value)+'" data-fx="'+Number(p.id)+'"><output></output></label>').join('')+'</div>'+
+      '<p id="fxEmpty" role="status" '+(data.parameters.length?'hidden':'')+'>'+(data.parameters.length?'No matching controls.':'No editable controls. The effect will use its defaults.')+'</p>'+jobButton('Render preview'))
     $('#fxSlot').onchange=e=>load(key,+e.target.value)
     const values={}
-    $$('[data-fx]').forEach(sl=>sl.oninput=()=>{values[sl.dataset.fx]=+sl.value;sl.nextElementSibling.value=Math.round(sl.value*100)+'%'})
+    for(const sl of $$('[data-fx]')){
+      const readout=()=>{
+        const value=(sl.valueAsNumber*100).toFixed(1)+'%'
+        sl.nextElementSibling.value=value
+        sl.setAttribute('aria-valuetext',value)
+      }
+      sl.oninput=()=>{values[sl.dataset.fx]=sl.valueAsNumber;readout()}
+      readout()
+    }
+    const filter=$('#fxSearch')
+    if(filter)filter.oninput=()=>{
+      const q=filter.value.trim().toLowerCase()
+      for(const row of $$('#fxParams label'))row.hidden=!row.firstElementChild.textContent.toLowerCase().includes(q)
+      $('#fxEmpty').hidden=!!$('#fxParams label:not([hidden])')
+    }
     $('#processGo').onclick=()=>processing('Rendering effect',async job=>{
       const source=selectedPCM(track)
       const res=await audioJob(job,'effect',{key,index,values},source)
@@ -226,7 +253,7 @@ function effectsDialog(info){
 }
 function stageAudio(track,files,original,split){
   const snapshot=mix,rows=[{name:'Original',buffer:original},...files]
-  modal(split?'Review stems':'Review effect','<p>Listen to the first six seconds of each source.'+
+  modal(split?'Review stems':'Review effect',clipScope(track)+'<p>Listen to the first six seconds of each source.'+
     (split?' Keeping adds aligned tracks and mutes the source.':' Keeping uses the rendered audio on this clip.')+' Undo restores the original.</p><div id="layerList">'+
     rows.map((f,i)=>'<div class="listrow"><b>'+esc(f.name)+'</b><div class="grow"></div><button class="line" data-hear="'+i+'">'+icon('play')+'Listen</button></div>').join('')+
     '</div><div class="actions">'+btn('close','','Discard','line')+'<button id="keepLayers" class="primary">'+icon('check')+(split?'Keep stems':'Keep effect')+'</button></div>')
