@@ -111,6 +111,7 @@ async function act(b){
       break
     }
     case 'dockTab':switchDock(b.dataset.page);break
+    case 'returnReview':switchDock('review');break
     case 'latest':chatScroll();$('#request')?.focus({preventScroll:true});break
     case 'toggleOne':toggleOne(i);break
     case 'versionSave':saveVersion();break

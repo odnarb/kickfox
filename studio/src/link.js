@@ -70,7 +70,17 @@ async function answerCall(command,gen){
     (command.chatId&&(command.chatId!==chatPending?.id||chatPending.stopping))
   if(expired())return
   let reply={id:callId}
-  try{reply.result=await boundary.invoke(tool,args)}
+  // Keep a question read-only for its entire turn, even if the user
+  // dismisses the proposal while the model is still working.
+  const review=command.chatId&&chatPending?.review
+  try{
+    if(review&&tool==='propose_mix')reply.error='This question is read-only. Finish the review before requesting new edits.'
+    else{
+      reply.result=await boundary.invoke(tool,args)
+      if(review&&tool==='get_session'&&reply.result.revision===chatPending?.revision)
+        reply.result.reviewAtQuestion=review
+    }
+  }
   catch(e){reply.error=e.code?e.code+' — '+e.message:'Studio could not handle this request.'}
   if(expired())return
   try{

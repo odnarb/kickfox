@@ -31,7 +31,11 @@ You receive settings and measurements, never audio. Do not claim to hear it. A t
 is a hint. Clips can share a recording. Do not assume a stereo mix contains isolated stems.
 Respond in concise plain text. Respect the user's taste and manual changes."""
 RULES = f"""Read get_session on every song request. Stop if its revision differs from the
-requested revision, or if a tool reports stale state. Use measure_mix for a baseline.
+requested revision, or if a tool reports stale state. If get_session includes
+reviewAtQuestion, answer about those pending settings at the time of the question.
+Only selected changes are in B. The working mix is unchanged. You may measure,
+but never call propose_mix in this turn. Explain how to finish the current review
+if the user asks for a replacement. Use measure_mix for a baseline.
 Use measure_region for a passage or transition. Compare the same window with edits to
 verify the local change. Use measure_track to isolate a channel or a reference and
 compare_tracks for two overlapping channels. Favor the selected range when relevant.

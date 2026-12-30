@@ -62,7 +62,9 @@ function codexPanel(overlap){
     (chatTurns.length?chatTurns.map(chatLine).join(''):starters)+'</div>'+
     '<div class="promptBox chatComposer">'+btn('latest','arrow-down','Latest','line','Jump to latest message','hidden')+
     '<textarea aria-label="Mix instructions" rows="2" id="request" maxlength="1500" placeholder="Ask about this mix…" '+disabled+'>'+esc(chatDraft)+'</textarea>'+
-    '<div class="row"><small>'+(proposal||incoming?'Finish review before sending':'Disconnect clears chat')+'</small><div class="grow"></div>'+actions+'</div></div>'
+    '<div class="row"><small>Disconnect clears chat</small>'+
+    btn('returnReview','git-compare-arrows','Review pending changes','reviewLink','Review pending changes','hidden')+
+    '<div class="grow"></div>'+actions+'</div></div>'
 }
 function chatScroll(){
   const log=$('.chatLog')
@@ -104,9 +106,13 @@ function refreshComposer(){
   const tools=$('#chatMenu [data-act="quick"]')
   if(tools)tools.disabled=!!(proposal||incoming)
   const send=$('.chatComposer [data-act="send"]')
-  if(send)send.disabled=!!(proposal||incoming)||!mix.tracks.length
-  const note=$('.chatComposer small')
-  if(note)note.textContent=proposal||incoming?'Finish review before sending':'Disconnect clears chat'
+  if(send)send.disabled=!mix.tracks.length
+  const composer=$('.chatComposer')
+  if(!composer)return
+  const reviewing=!!(proposal||incoming)
+  composer.querySelector('[data-act=returnReview]').hidden=!reviewing
+  composer.querySelector('small').hidden=reviewing
+  composer.querySelector('textarea').placeholder=reviewing?'Ask about these changes…':'Ask about this mix…'
 }
 function refreshReceipts(log){
   for(const node of log.querySelectorAll('.chatDecision')){
@@ -151,6 +157,7 @@ function chatUpdate(reply){
     }
   }else{
     chatPending=null
+    t.review=null
     if(log){
       updateChatRow(t)
       const stop=$('[data-act="stopChat"]')
@@ -163,12 +170,25 @@ function chatUpdate(reply){
   const note=$('#offerReply')
   if(note&&incoming?.chatId===t.id)note.textContent=t.error||t.text||'Preparing review…'
 }
+// Bind questions to the subset visible at send time. Only the embedded
+// chat sees these anonymous settings. Never expose labels or media paths.
+function reviewAtQuestion(p){
+  if(!p)return null
+  const levels=s=>s?{lufs:s.lufs,peak:s.peak,truePeak:s.truePeak??null}:null
+  return {
+    stage:p===incoming?'offered':'audition',monitor:p===incoming?'working':listenA?'A':'B',
+    changes:p.edits.map(x=>({track:x.i<0?'master':mix.tracks[x.i].id,
+      parameter:x.key==='master'?'gain':x.key,before:x.before,after:x.after,selected:x.on})),
+    fullSong:{original:levels(p.measurement?.a||p.original),
+      preview:p.measuring?null:levels(p.measurement?.b),updating:!!p.measuring}
+  }
+}
 async function sendChat(){
-  if(chatPending||!linkEnabled||!chatGrant||proposal||incoming)return
+  if(chatPending||!linkEnabled||!chatGrant)return
   const prompt=request.trim()
   if(!prompt){$('#request')?.focus();return tip('Write a message or choose a suggestion.')}
   if(!mix.tracks.length)throw Error('Import some audio first.')
-  const t=chatPending={id:id(),at:new Date().toLocaleTimeString(),revision:mixRevision,prompt,status:'running',text:'',activity:'Starting Codex…'}
+  const t=chatPending={id:id(),at:new Date().toLocaleTimeString(),revision:mixRevision,review:reviewAtQuestion(proposal||incoming),prompt,status:'running',text:'',activity:'Starting Codex…'}
   chatTurns.push(t)
   if(chatTurns.length>30)chatTurns.shift()
   // Keep the composer mounted. A delayed response must never redirect the

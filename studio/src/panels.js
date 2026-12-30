@@ -293,9 +293,9 @@ function drawAside(){
   if(assistantError) a.querySelector('.asideMain').scrollTop=a.querySelector('.asideMain').scrollHeight
 }
 async function sendRequest(){
+  if(linkEnabled&&asidePage==='chat')return sendChat()
   canEdit();assistantError=''
   if(agentMode==='quick')return localPlan(request||'Mix the session')
-  if(linkEnabled)return sendChat()
   const snapshot=JSON.stringify(mix),context=KFGuide.prompt(request||'Mix and master the whole session',mix,selection)
   if(!$('#aiModel')){
     instructions=context;pasteContext=snapshot;typedReply='';drawAside()

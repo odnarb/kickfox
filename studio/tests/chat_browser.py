@@ -20,6 +20,7 @@ class Engineer:
         self.closed = threading.Event()
         self.messages = []
         self.resume = threading.Event()
+        self.review_closed = threading.Event()
 
     def close(self):
         self.closed.set()
@@ -41,6 +42,28 @@ class Engineer:
         assert snapshot["revision"] == revision
         assert "Foxfire" not in str(snapshot)
         current = call("measure_mix", {"revision": revision})
+        if prompt in ("Why lower it?", "What am I hearing?"):
+            context = snapshot["reviewAtQuestion"]
+            assert "Take A" not in str(context) and ".mp3" not in str(context)
+            assert context["changes"] == [dict(track="master", parameter="gain",
+                                               before=0, after=-2, selected=True)]
+            assert context["fullSong"]["preview"]["lufs"] < current["lufs"]
+            if prompt == "What am I hearing?":
+                assert context["stage"] == "audition" and context["monitor"] == "B"
+                return "B is 2 dB quieter before matching."
+            assert context["stage"] == "offered" and context["monitor"] == "working"
+            on_text("Checking the proposed gain")
+            assert self.review_closed.wait(10)
+            # Even if dismissed before the answer arrives, a question can
+            # never replace a proposal, including with a validated new one.
+            edits = [{"track": "master", "gain": -3}]
+            call("measure_preview", dict(revision=revision, edits=edits))
+            try:
+                call("propose_mix", dict(revision=revision, requestId="extra", edits=edits))
+            except RuntimeError as exc:
+                assert "read-only" in str(exc)
+                return "It leaves more headroom."
+            raise AssertionError("A review question staged an edit")
         if prompt == "Do you see that now?":
             assert snapshot["master"]["gain"] == -2
             return "Your accepted gain is still in the mix."
@@ -97,14 +120,34 @@ def exercise(page, studio):
     el(".chatEvidence summary").click()
     expect(el(".chatCompare")).to_contain_text("dBTP")
     assert js("!engine.playing && !window.unwantedCopy && !proposal") and js("mix") == original
-    # A second request may use the same model-generated ID after dismissal.
+    el('#aside [data-page="chat"]').click()
+    expect(action("send")).to_be_enabled()
+    expect(action("returnReview")).to_be_in_viewport()
+    el("#request").fill("Why lower it?")
+    el("#request").press("Enter")
+    expect(el(".agentMessage").last).to_have_text("Checking the proposed gain")
+    assert js("!!incoming && !proposal && !engine.playing")
+    action("returnReview").click()
     action("dismissOffer").click()
+    studio.pairing.session.review_closed.set()
+    expect(el(".agentMessage").last).to_have_text("It leaves more headroom.", timeout=15000)
+    expect(el(".chatState")).to_have_count(0)
+    assert js("!incoming && !proposal && !engine.playing") and js("mix")==original
+    # A second request may use the same model-generated ID after dismissal.
     el("#request").fill("Offer the same settings again")
     action("send").click()
     expect(el("#offerReply")).to_contain_text("headroom", timeout=15000)
     action("auditionOffer").click()
     expect(el("#match")).to_be_visible()
     assert js("proposal.measurement.b.truePeak < proposal.measurement.a.truePeak")
+    el('#aside [data-page="chat"]').click()
+    el("#request").fill("What am I hearing?")
+    action("send").click()
+    expect(el(".agentMessage").last).to_contain_text("B is 2 dB quieter")
+    expect(el(".chatState")).to_have_count(0)
+    expect(el("#request")).to_be_focused()
+    assert js("!!proposal && engine.playing && !listenA && mix.master===0 && proposal.mix.master===-2")
+    action("returnReview").click()
     action("keep").click()
     action("stop").click()
     assert js("mix.master===-2")
@@ -112,7 +155,7 @@ def exercise(page, studio):
     el("#request").fill("Do you see that now?")
     action("send").click()
     expect(el(".agentMessage").last).to_contain_text("still in the mix", timeout=10000)
-    assert len(studio.pairing.session.messages) == 3
+    assert len(studio.pairing.session.messages) == 5
     composer = el("#request")
     revision = js("mixRevision")
 
