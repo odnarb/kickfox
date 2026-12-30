@@ -20,23 +20,34 @@ NAMES = {"get_session", "measure_mix", "measure_preview", "measure_region", "mea
 TURN_TIMEOUT = 240
 MAX_MESSAGE = 4 * 1024 * 1024
 MAX_REPLY = 16_384
-MAX_CALLS = 18
+# Count every request, including invalid edits. Leave space for a baseline,
+# several regional trials and a final full render of the chosen candidate.
+MAX_CALLS = 32
+WARN_REMAINING = 8
+MAX_DENIALS = 3  # Reply without dispatch so the model can finish in text.
 
 ROLE = """You are the mixing engineer inside Kickfox Studio. Help with the current song.
 You receive settings and measurements, never audio. Do not claim to hear it. A track's role
 is a hint. Clips can share a recording. Do not assume a stereo mix contains isolated stems.
 Respond in concise plain text. Respect the user's taste and manual changes."""
-RULES = """Read get_session on every song request. Stop if its revision differs from the
+RULES = f"""Read get_session on every song request. Stop if its revision differs from the
 requested revision, or if a tool reports stale state. Use measure_mix for a baseline.
 Use measure_region for a passage or transition. Compare the same window with edits to
 verify the local change. Use measure_track to isolate a channel or a reference and
 compare_tracks for two overlapping channels. Favor the selected range when relevant.
-Shared bands alone cannot prove masking. Check cancellation separately. For requests
-for alternatives, compare candidates privately and present one for review. Leave final
-listening judgments to the user. For analysis or questions, report the evidence without proposing edits. For requested
-edits, use measure_preview to check the candidate first. Compare loudness and estimated
-true peak with baseline. Refine if needed. To submit for review, call propose_mix once,
-with the same revision and exact measured edits, and a fresh requestId. Use stable
+Shared bands alone cannot prove masking. Check cancellation separately.
+There are at most {MAX_CALLS} Studio calls per message. Reuse results within this
+turn at the same revision. For a regional comparison measure the passage, relevant
+tracks and pair once, then use one measure_region with edits per alternative.
+When studioCallsRemaining appears, finish the comparison with existing evidence.
+Reserve two calls for the winning measure_preview and propose_mix if edits were
+requested. At zero, make no more calls. Summarize completed work and any limitations.
+Leave final listening judgments to the user. For analysis or questions, report the
+evidence without proposing edits. For requested edits, use measure_preview on the
+winner. Compare full-song loudness and estimated true peak with baseline. Only the
+last successful full preview qualifies. If an earlier trial wins, measure_preview
+that trial again before proposing. Call propose_mix once with the same revision,
+the exact returned edits and a fresh requestId. Then answer in text. Use stable
 track IDs, absolute values and only the controls you mean to change. Explain each
 adjustment, any target compromise and what to listen for. A proposal is staged only
 if Studio confirms it. Playback, accepting, saving and export stay with the user.
@@ -145,18 +156,32 @@ class _Server:
         if not isinstance(self.thread_id, str) or not self.thread_id:
             raise ValueError
 
-    def respond(self, message, call):
+    def respond(self, message, call, calls):
         params = message["params"]
         name, args = params.get("tool"), params.get("arguments")
         if (params.get("namespace") is not None or name not in NAMES or not isinstance(args, dict)):
             raise _ChatError("Codex requested an unsupported Studio tool.")
-        try:
-            output = call(name, args)
-            success = True
-        except RuntimeError as error:
-            # The Studio bridge supplies short, user-safe tool validation errors.
-            output = {"error": str(error)[:400]}
+        remaining = MAX_CALLS - calls
+        if remaining < 0:
+            # No extra render or proposal, even if requests arrived in a batch.
+            # Return a normal tool failure first, preserving the live thread.
+            if -remaining > MAX_DENIALS:
+                raise _ChatError("Studio stopped a repeated request after the per-message limit. "
+                                 "Check any pending proposal before starting a new message.")
+            output = {"error": "No calls left in this turn. This request did not run. "
+                               "Finish in text with the results already received and state what remains."}
             success = False
+        else:
+            try:
+                output = call(name, args)
+                success = True
+            except RuntimeError as error:
+                # The Studio bridge supplies short, user-safe tool validation errors.
+                output = {"error": str(error)[:400]}
+                success = False
+        if remaining <= WARN_REMAINING:
+            # Only the embedded model sees the budget, never the editor or MCP.
+            output = {**output, "studioCallsRemaining": max(0, remaining)}
         item = {"type": "inputText", "text": json.dumps(output, allow_nan=False)}
         self.send({"id": message["id"], "result": {"success": success, "contentItems": [item]}})
 
@@ -180,9 +205,7 @@ class _Server:
                 if method != "item/tool/call" or not same_turn:
                     raise _ChatError("Codex requested an operation outside this Studio conversation.")
                 calls += 1
-                if calls > MAX_CALLS:
-                    raise _ChatError("Too many tool requests. Try a smaller mix adjustment.")
-                self.respond(message, call)
+                self.respond(message, call, calls)
             elif method == "turn/completed" and same_thread and p["turn"]["id"] == turn_id:
                 if p["turn"]["status"] != "completed":
                     raise _ChatError("Codex could not finish this turn. Check your sign-in or usage limits.")

@@ -67,7 +67,7 @@ def worker(mode):
             ids["threadId"] = "elsewhere"
         if mode == "stale":
             ids["turnId"] = "previous"
-        if mode in ("mix", "changed"):
+        if mode in ("mix", "changed", "alternatives") or (mode.startswith("budget") and n == 1):
             def tool(name, ok=True, **args):
                 send(id=25, method="item/tool/call",
                      params=dict(ids, callId=name, tool=name, arguments=args))
@@ -79,6 +79,47 @@ def worker(mode):
 
             revision = "version-1"
             offer = dict(revision=revision, requestId="offer-1", edits=[{"track": "master", "gain": -2}])
+            if mode.startswith("budget"):
+                for i in range(1, chat.MAX_CALLS + 1):
+                    result = tool("get_session")
+                    left = chat.MAX_CALLS - i
+                    if left <= chat.WARN_REMAINING:
+                        assert result["studioCallsRemaining"] == left
+                    else:
+                        assert "studioCallsRemaining" not in result
+                for _ in range(chat.MAX_DENIALS):
+                    denied = tool("propose_mix", ok=False, **offer)
+                    assert denied["studioCallsRemaining"] == 0 and "did not run" in denied["error"]
+                if mode == "budget_loop":
+                    tool("get_session")  # Ignore the budget repeatedly. The worker must be stopped.
+                    raise AssertionError("Unbounded Studio tool loop")
+                send(method="item/completed", params=dict(ids, item={
+                    "id": "msg", "type": "agentMessage", "text": "Partial comparison. No offer."}))
+                send(method="turn/completed", params={"threadId": "thread", "turn": {"id": tid, "status": "completed"}})
+                continue
+            if mode == "alternatives":
+                tool("get_session")
+                tool("measure_mix", revision=revision)
+                windows = [dict(revision=revision, start=a, end=b)
+                           for a, b in [(14, 17), (17, 18), (18, 21)]]
+                for region in windows:
+                    tool("measure_region", **region)
+                for track in ("a", "b"):
+                    tool("measure_track", track=track, **windows[1])
+                tool("compare_tracks", track="a", other="b", **windows[1])
+                for gain in (-2, -1, -3):
+                    edits = [{"track": "master", "gain": gain}]
+                    for region in windows:
+                        tool("measure_region", edits=edits, **region)
+                    tool("measure_preview", revision=revision, edits=edits)
+                # The first trial won, but the third trial was measured last.
+                tool("propose_mix", ok=False, **offer)
+                tool("measure_preview", revision=revision, edits=offer["edits"])
+                assert tool("propose_mix", **offer)["status"] == "staged"
+                send(method="item/completed", params=dict(ids, item={
+                    "id": "msg", "type": "agentMessage", "text": "Review"}))
+                send(method="turn/completed", params={"threadId": "thread", "turn": {"id": tid, "status": "completed"}})
+                return
             tool("get_session", ok=mode == "mix")
             tool("measure_mix", ok=mode == "mix", revision=revision)
             tool("propose_mix", ok=False, **offer)  # No preview yet.
@@ -156,6 +197,23 @@ class ChatTests(unittest.TestCase):
         self.mode = "tool_error"
         self.call.side_effect = RuntimeError("Stale revision")
         self.assertEqual(self.ask(), "Peak −2 dBTP")
+
+    def test_budget_reports_remaining_denies_extra_edits_and_resets_on_same_thread(self):
+        self.mode = "budget"
+        self.assertEqual(self.ask(), "Partial comparison. No offer.")
+        self.assertEqual(self.call.call_count, chat.MAX_CALLS)
+        self.assertTrue(all(c.args == ("get_session", {}) for c in self.call.call_args_list))
+        self.assertEqual(self.call.return_value, {"revision": "version-1"})
+        self.call.return_value = {"revision": "version-2"}
+        self.assertEqual(self.ask(2), "Peak −2 dBTP")
+        self.launches.assert_called_once()
+
+    def test_repeated_overruns_still_stop_the_worker(self):
+        self.mode = "budget_loop"
+        with self.assertRaisesRegex(RuntimeError, "per-message limit"):
+            self.ask()
+        self.assertEqual(self.call.call_count, chat.MAX_CALLS)
+        self.assertIsNotNone(self.process.poll())
 
     def test_isolation_required_before_prompt(self):
         self.mode = "unsupported"
@@ -257,9 +315,10 @@ class ChatTests(unittest.TestCase):
                 continue
             self.assertEqual(command["chatId"], request["turnId"])
             seen.append(command["tool"])
-            result = {"revision": "version-1" if mode == "mix" else "version-2"}
+            result = {"revision": "version-2" if mode == "changed" else "version-1"}
             if command["tool"] == "measure_preview":
-                result["edits"] = [{"track": "master", "gain": -2}]
+                result["edits"] = (command["args"]["edits"] if mode == "alternatives"
+                                   else [{"track": "master", "gain": -2}])
             if command["tool"] == "propose_mix":
                 self.assertEqual(command["args"]["edits"], [{"track": "master", "gain": -2}])
                 result["status"] = "staged"
@@ -273,6 +332,14 @@ class ChatTests(unittest.TestCase):
 
     def test_transport_through_real_bridge_rejects_changed_song(self):
         self.assertEqual(self.exercise_bridge("changed"), ["get_session"])
+
+    def test_three_alternatives_allow_rechecking_an_earlier_winner_after_eighteen_calls(self):
+        seen = self.exercise_bridge("alternatives")
+        self.assertEqual(len(seen), 22)
+        self.assertEqual(seen.count("measure_region"), 12)
+        self.assertEqual(seen.count("measure_preview"), 4)
+        self.assertEqual(seen.count("propose_mix"), 1)
+        self.assertEqual(seen[-2:], ["measure_preview", "propose_mix"])
 
     def test_cancel_pending_bridge_tool_rejects_late_reply(self):
         pair, request = self.pairing("mix")
