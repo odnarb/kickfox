@@ -75,14 +75,16 @@ async def exercise(home, studio, client, sdk):
 
     await sdk.initialize()
     listed = (await sdk.list_tools()).tools
-    assert [t.name for t in listed] == ["get_session", "measure_mix", "propose_mix"]
+    assert [t.name for t in listed] == ["get_session", "measure_mix", "measure_preview", "propose_mix"]
+    assert [t.annotations.readOnlyHint for t in listed] == [True, True, True, False]
     assert [t.inputSchema for t in listed] == [t["inputSchema"] for t in TOOLS]
     assert not (await browser("status"))["enabled"]
     assert not bridge.PAIR_FILE.exists()
     assert (await sdk.call_tool("get_session", {})).isError
     assert not bridge.PAIR_FILE.exists()
     status = await browser("enable")
-    assert set(status) == {"enabled","lastSeen","expiresAt","command"}
+    assert set(status) == {"enabled","lastSeen","expiresAt","command","grantId","chat"}
+    assert status["grantId"] and status["chat"] is None
     assert status["enabled"] and status["lastSeen"] is None and status["command"] is None
     assert 3500 < status["expiresAt"]/1000 - time.time() <= 3600
     assert bridge.PAIR_FILE.parent.parent == home and bridge.PAIR_FILE.exists()
@@ -91,7 +93,8 @@ async def exercise(home, studio, client, sdk):
         assert not bridge.PAIR_FILE.parent.stat().st_mode & 0o077
     secret = bridge.user_secret(bridge.read_pairing()["secret"], opening=True)
     assert studio.token != secret and secret not in json.dumps(status)
-    assert not (await browser("poll", page="other-tab"))["enabled"]
+    other = await browser("poll", page="other-tab")
+    assert not other["enabled"] and other["chat"] is None and other["grantId"] is None
     assert (await client.get("/api/status", headers={"X-Kickfox-Token":secret})).status_code == 403
 
     async def send(tool, args, pair=secret, **extra):
@@ -105,12 +108,18 @@ async def exercise(home, studio, client, sdk):
     assert await send("play", {}) == 400
     assert await send("get_session", {"audio":True}) == 400
     assert await send("propose_mix", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":50}]}) == 400
+    assert await send("measure_preview", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":-2}]}) == 400
+    assert await send("measure_preview", {"revision":"r1","edits":[{"track":"t1","gain":50}]}) == 400
     assert (await sdk.call_tool("measure_mix", {})).isError
+    assert (await sdk.call_tool("measure_preview", {"revision":"r1","edits":[]})).isError
     assert (await browser("status"))["lastSeen"] is None
 
     await call("get_session", {}, {"revision":"r1","tracks":[{"id":"t1"}]})
     await call("measure_mix", {"revision":"r1"}, {"revision":"r1","sampleRate":48000,"lufs":-17.4})
     edit = {"revision":"r1","requestId":"test1","edits":[{"track":"t1","gain":-2},{"track":"master","limit":True}]}
+    preview = {"revision":"r1", "edits":edit["edits"]}
+    await call("measure_preview", preview, {**preview, "lufs":-18.1, "truePeak":-2.8, "spectrum":[{"hz":1000,"db":-23.45}]})
+    await call("measure_preview", {**preview,"revision":"r0"}, error="STALE_REVISION")
     await call("propose_mix", edit, {"revision":"r1","requestId":"test1","status":"staged"})
     await call("measure_mix", {"revision":"r0"}, error="STALE_REVISION")
     assert (await browser("status"))["lastSeen"] is not None
@@ -151,7 +160,7 @@ async def run():
             finally:
                 studio.shutdown()
         assert not scoped.exists()
-    print("MCP stdio discovery, pairing, three tools, stale rejection, revocation and expiry passed.")
+    print("MCP stdio discovery, pairing, four tools, stale rejection, revocation and expiry passed.")
 
 
 if __name__ == "__main__":

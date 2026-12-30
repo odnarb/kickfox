@@ -2,17 +2,19 @@
 
 2026-12-30 | 6.3 Astra | Pro | Fast mode off
 
-Codex can inspect the working mix, measure it and stage changes. Studio keeps playback, approval and export in your hands.
+Write to Codex in Studio's **AI engineer** panel. The first message starts a temporary conversation using your local Codex sign-in. Codex can inspect the current mix, measure candidate changes and offer a preview. You control playback, approval and export.
 
 ## Windows setup
 
-Use the same Windows account for Studio and a local Windows Codex CLI. You need Python 3.10 or newer. A remote session or separate WSL home cannot read this pairing.
+Use the same Windows account for Studio and a local Windows Codex CLI. Use Python 3.10 or newer and a signed-in CLI with isolated dynamic tools (the protocol used by Codex 0.180.0). A remote session or separate WSL home cannot read this pairing.
 
 The steps below use the source checkout. If you already have the packaged Windows folder, skip the build, run **Connect-Codex.cmd** beside the executable and use paths relative to that folder. Pick one location for the launcher and its `.venv`. The registration stores absolute paths.
 
 1. Save any current draft as a portable `.kickfox` project and close Studio. From the repository root, run `python studio/build_windows.py`. This builds and tests the Windows app before staging its files together.
 2. Open **studio\Connect-Codex.cmd**. On the first run, review the proposed changes and enter **y** to proceed. The helper creates or reuses `studio\.venv`, installs `mcp==1.29.0` there if needed and registers `kickfox-studio` with your user’s Codex CLI. It checks the registration and stops if a conflicting entry exists. Registration alone grants no song access.
-3. Leave the helper console open. Studio launches in its normal native window. Open a **fresh local Codex chat** so it can discover the new registration. On later runs, **Connect-Codex.cmd** checks setup again. **Start-Studio.cmd** skips setup and starts the same bridge. Launching the executable alone opens the offline editor.
+3. After setup, double-click **Start-Studio.cmd** to open the desktop editor. The helper runs in the background when the environment includes `pythonw.exe`. The executable alone still opens the offline editor. To see helper diagnostics instead, set `KICKFOX_CONSOLE=1` before launching.
+
+If you already connected successfully, keep your existing registration. Rebuild, then use **Start-Studio.cmd** in the same directory as before. The embedded conversation uses the Studio tool definitions directly. The optional external MCP adapter remains available to separate local clients.
 
 In Git Bash, run the build and launcher from the checkout root. Chaining the commands stops the launch if the build fails.
 
@@ -20,30 +22,40 @@ In Git Bash, run the build and launcher from the checkout root. Chaining the com
 python studio/build_windows.py && cmd.exe //d //c 'studio\Connect-Codex.cmd'
 ```
 
+## Chat in Studio
+
+Open or import a song first. Choose **Connect Codex → Enable for this song**, then type in **AI engineer**. Choose **Send** or press Enter. Shift+Enter inserts a line break. Each message uses your Codex account and applicable usage limits. There is no separate API key field.
+
+- **Check levels & headroom** fills a measurement request. Press **Send** to get an analysis.
+- For a change, describe your goal and what to preserve. For example, “Try a warmer tone without making the song any louder. Measure it and explain the tradeoff.”
+- Studio requires the embedded assistant to read the current revision, measure the mix and measure the exact candidate before staging. The comparison shows integrated loudness, estimated true peak and sample peak. A manual edit invalidates stale measurements. Request a fresh preview after editing.
+- **Stop** interrupts the current reply and resets model context. Earlier messages remain visible until disconnect. The last 30 exchanges are displayed in this window. Changing songs, disconnecting or reloading ends the conversation. Studio never writes the transcript to a project or autosave.
+- **Copy prompt** is an optional fallback for a separate local CLI conversation. Open a fresh Codex session after updating its tools. The CLI has its own conversation and other permissions.
+
+Studio launches `codex app-server` over local pipes with a temporary isolated thread. Only the four Studio operations below are offered to that thread. Studio checks the isolation acknowledgement before sending the message. If your CLI lacks this feature, update the Windows CLI or use the copy option. If Codex reports that it cannot start a turn, check your local sign-in and usage limits. Chat does not join an existing web or terminal conversation.
+
 ## First listen with Foxfire
 
 1. Save any work before choosing **Open Foxfire demo** from the project menu. Pause playback. Choose **Connect Codex → Enable for this song** and close any open dialogs.
-2. In **AI engineer**, choose **Draft a crossfade → Copy prompt for Codex**. Paste the prompt into the fresh local chat. It includes the working revision. If copying is blocked, press **Ctrl+C** in the fallback dialog and close it. You can also type a request directly in Codex.
-
-   > Use only the kickfox-studio MCP tools. Read the session and measure that revision. If there are exactly two takes overlapping from 17 to 18 seconds, propose a one-second fade out on the first and a one-second fade in on the second. Leave everything else unchanged. Report the measured loudness and sample peak, then wait for me.
-
+2. In **AI engineer**, choose **Draft a crossfade → Send**. Codex can compare the current and proposed audio levels before offering any edits.
 3. Look for the read, measurement and proposal in Studio’s connection panel. A proposal should arrive silently with exactly two edits. Choose **Dismiss** to leave it out or **Audition** to hear it in the 0:14–0:21 loop.
-4. Choose **Compare loudness** and **Match listening levels**. Switch between **A** and **B** without restarting. The level jump at 0:17 should disappear. A fresh demo measures about −16.46 LUFS before and −16.87 LUFS after the two fades. The timeline stays at 35 seconds.
+4. Turn on **Match listening levels**. If measurements are missing after a manual adjustment, choose **Compare loudness** first. Switch between **A** and **B** without restarting. The level jump at 0:17 should disappear. A fresh demo measures about −16.46 LUFS before and −16.87 LUFS after the two fades. The timeline stays at 35 seconds.
 5. Choose **Discard** or **Keep mix**. **Ctrl+Z** undoes an accepted pass. To reverse just one control, use **Quick tools → Review mix decisions**. Choose **Disconnect** in the connection panel when finished.
 
 ## Mix your own material
 
-Import sections in sequence or align stems. In **AI engineer** choose **Draft a full mix request** or write your own. For example, ask to soften the high frequencies while keeping the bass and master gain unchanged. Copy the prompt after the last manual edit. Codex receives numbers and role hints, so it can only target a piano independently if you supply it as a separate part. Use your ears for final decisions.
+Import sections in sequence or align stems. In **AI engineer** choose **Draft a full mix request** or write your own. For example, ask to soften the high frequencies while keeping the bass and master gain unchanged. Press **Send** after the last manual edit. Codex receives numbers and role hints, so it can only target a piano independently if you supply it as a separate part. Use your ears for final decisions.
 
 ## What crosses the connection
 
 | Tool | Scope |
 | --- | --- |
 | `get_session` | Working revision, stable track IDs, role hints, selection, timing, loop, controls and source measurements. |
-| `measure_mix` | Full working mix at that revision. Reports duration, channels, sample rate, integrated LUFS, sample peak, RMS and three band levels. |
+| `measure_mix` | Full working mix at that revision. Reports duration, channels, sample rate, integrated LUFS, sample peak, estimated true peak, RMS, three broad band levels and a sampled 31-band spectrum. |
+| `measure_preview` | Renders a proposed set of edits against the same revision. Returns the same measurements and the exact normalized edits. Leaves the working mix and any pending offer untouched. |
 | `propose_mix` | Stages absolute control values for human review. Requires the revision, a unique `requestId` and one edit per affected track or master. |
 
-Audio, file paths and track names stay out of these tool responses. Codex may send the returned measurements and settings to its model. Other tools available to Codex have separate permissions.
+Audio, file paths and track names stay out of these tool responses. Your typed messages and tool results go to the model. Leave private information out of your messages. Any separately connected MCP client has its own permissions. It can stage a proposal without the embedded chat's measurement requirement, but only you can keep changes.
 
 A changed mix requires a fresh revision from `get_session`. Retry an identical proposal with its original ID. A duplicate acknowledges the earlier request without staging it again. Use a new ID for a new proposal or a fresh audition after dismissal.
 
@@ -65,7 +77,7 @@ After enabling a song, run this from the repository root to isolate a Studio con
 studio\.venv\Scripts\python.exe -I studio\check_codex.py
 ```
 
-The check starts the local MCP server over stdio, verifies its three tools, reads the current revision and measures it. It prints track count, length, integrated loudness and sample peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. A proposal from your fresh Codex chat verifies the complete client path.
+The check starts the local MCP server over stdio, verifies its four tools, reads the current revision and measures it. It prints track count, length, integrated loudness, sample peak and estimated true peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. Send a message in Studio to verify the local app-server path as well.
 
 The optional Windows `tests/codex_client.py` check uses an ephemeral Codex app-server thread and a temporary test grant. It sends no model prompt and does not register a server for your user. A real song still requires explicit approval.
 

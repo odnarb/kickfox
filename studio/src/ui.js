@@ -143,6 +143,12 @@ async function act(b){
     case 'keep':proposalFinish(true);break
     case 'reject':proposalFinish(false);break
     case 'measureAB':await measureAB();break
+    case 'stopChat':await stopChat();break
+    case 'fillMeasure':
+      request='Measure the current mix. Report integrated LUFS, sample peak, estimated true peak and tonal balance. Leave the mix unchanged.'
+      $('#request').value=request;$('#request').focus();break
+    case 'copyCodex':await copyCodexPrompt();break
+    case 'mastering':await openMastering();break
     case 'send':await sendRequest();break
     case 'cancelAI':agentAbort?.abort();agentAbort=null;drawAside();break
     case 'fillJoin':case 'fillSession':
@@ -210,7 +216,7 @@ window.addEventListener('keydown',e=>{
     e.preventDefault();if(!e.repeat)press(k==='s'?'save':k==='y'||e.shiftKey?'redo':'undo');return
   }
   if(e.target.matches('input,select,textarea,[contenteditable]')){
-    if(k==='enter'&&e.target.id==='request'&&!e.shiftKey){e.preventDefault();press('send')}
+    if(k==='enter'&&e.target.id==='request'&&!e.shiftKey&&!e.isComposing&&!e.repeat){e.preventDefault();press('send')}
     if(k==='enter'&&e.target.closest('.clipFields'))press('clipSave')
     return
   }

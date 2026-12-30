@@ -61,15 +61,15 @@ async def exercise(page, server, sdk):
     await expect(el('#codexStatus')).to_have_text('Waiting for a request')
     await expect(el('#aiModel, #reply, #copied')).to_have_count(0)
     await action('fillJoin').click()
-    await action('send').click()
+    await action('copyCodex').click()
     prompt = await state('window.promptCopy')
-    assert all(s in prompt for s in ['kickfox-studio', 'get_session', 'measure_mix', 'propose_mix',
+    assert all(s in prompt for s in ['kickfox-studio', 'get_session', 'measure_mix', 'measure_preview', 'propose_mix',
                                      'requestId', 'fadeOut', 'fadeIn', await state('mixRevision')])
     assert all(s not in prompt for s in ['Foxfire', 'Arc Relay', 'Take A', 'Take B', '.mp3', server.token])
     assert await state('!incoming && !proposal && !engine.playing') and await state('mix') == original
     await state("() => { navigator.clipboard.writeText=async()=>{throw Error('denied')} }")
     await el('#request').fill('Soften the highs <gently>')
-    await el('#request').press('Enter')
+    await action('copyCodex').click()
     await expect(el('#codexPrompt')).to_be_visible()
     assert (await el('#codexPrompt').input_value()).endswith('Soften the highs <gently>')
     assert await el('#codexPrompt').evaluate('t=>t.selectionStart===0 && t.selectionEnd===t.value.length')
@@ -91,8 +91,21 @@ async def exercise(page, server, sdk):
 
     edits = [{"track": ids[0], "fadeOut": 1}, {"track": ids[1], "fadeIn": 1},
              {"track": "master", "gain": -3}]
+    candidate = await call("measure_preview", revision=revision, edits=edits)
+    assert candidate["revision"] == revision
+    assert {e["track"] for e in candidate["edits"]} == {*ids, "master"}
+    assert candidate["spectrum"] and "requestId" not in candidate
+    # The simulated host applies master gain to a calibration signal. Fades
+    # should reach the native render, while playback and the session stay idle.
+    for key in ("lufs", "peak", "truePeak", "rms"):
+        assert abs(measured[key] - candidate[key] - 3) < 0.01, key
+    assert await state("lastRender.tracks[0].fadeOut===1 && lastRender.tracks[1].fadeIn===1")
+    assert await state("!incoming && !proposal && !engine.playing") and await state("mix") == original
+    assert (await call("get_session")) == snapshot
+    print("Preview measured the candidate privately, without playback or staging.")
     offer = await proposal("demo-1")
     assert offer["status"] == "staged" and not offer["duplicate"]
+    assert offer["edits"] == candidate["edits"]
     assert (await proposal("demo-1"))["duplicate"]
     audition = action("auditionOffer", "#aside")
     await expect(audition).to_have_count(1)
@@ -120,6 +133,11 @@ async def exercise(page, server, sdk):
     assert after["revision"] != revision and [track["id"] for track in after["tracks"]] == ids
     stale = await sdk.call_tool("measure_mix", {"revision":revision})
     assert stale.isError and "revision" in stale.content[0].text.lower()
+    stale = await sdk.call_tool("measure_preview", {"revision":revision, "edits":edits})
+    assert stale.isError and "revision" in stale.content[0].text.lower()
+    committed = await call("measure_mix", revision=after["revision"])
+    for key in ("lufs", "peak", "truePeak", "rms", "spectrum"):
+        assert committed[key] == candidate[key], key
     assert not await state("engine.playing") and await state("mix") == changed
     print("Staged proposals stayed silent. Duplicate, discard, audition, reject, keep and stale revision passed.")
 

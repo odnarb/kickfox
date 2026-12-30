@@ -1,4 +1,4 @@
-// Browser-side command boundary. A transport may forward these three calls.
+// Browser-side command boundary. A transport may forward these four calls.
 // Only the host's offer callback receives the proposed, still uncommitted mix.
 ;(() => {
   'use strict';
@@ -17,6 +17,9 @@
   const revision = {type:'string',pattern:token.source};
   const masterEdit = {...object({track:{const:'master'},gain:numbers.gain,limit:{type:'boolean'}},['track']),minProperties:2};
   const trackEdit = {...object({track:{type:'string',pattern:trackID.source,not:{const:'master'}},...numbers},['track']),minProperties:2};
+  const edits = {type:'array',minItems:1,maxItems:65,items:{oneOf:[trackEdit,masterEdit]}};
+  const metrics = 'Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.';
+  const editUnits = 'Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit.';
   const tools = [
     {
       name:'get_session',
@@ -25,19 +28,23 @@
     },
     {
       name:'measure_mix',
-      description:'Render the full working mix locally at a specific revision. Return integrated LUFS (null if unavailable), sample peak, RMS and bass, mid and treble RMS in dBFS. No audio leaves Studio.',
+      description:'Measure the full working mix locally at a specific revision. '+metrics,
       inputSchema:object({revision})
     },
     {
+      name:'measure_preview',
+      description:'Measure a candidate against the working revision without staging, playback or changes. Compare with measure_mix, then pass the returned edits to propose_mix for human review if appropriate. '+editUnits+' '+metrics,
+      inputSchema:object({revision,edits})
+    },
+    {
       name:'propose_mix',
-      description:'Stage a reversible preview for human review. Supply a fresh requestId and one absolute edit per affected stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Retry an identical request with the same ID. No playback or commit.',
-      inputSchema:object({revision,requestId:{type:'string',pattern:token.source},
-        edits:{type:'array',minItems:1,maxItems:65,items:{oneOf:[trackEdit,masterEdit]}}})
+      description:'Stage a reversible preview for human review. '+editUnits+' Supply a fresh requestId. Retry an identical request with the same ID. No playback or commit.',
+      inputSchema:object({revision,requestId:{type:'string',pattern:token.source},edits})
     }
   ];
 
   const messages = {
-    UNKNOWN_METHOD:'Use get_session, measure_mix or propose_mix.',
+    UNKNOWN_METHOD:'Use get_session, measure_mix, measure_preview or propose_mix.',
     INVALID_ARGUMENTS:'Use only the arguments in this tool’s input schema.',
     INVALID_EDIT:'Check the current track IDs, bounds and fades. Include at least one actual change.',
     STALE_REVISION:'The working mix changed. Read get_session and prepare a new request.',
@@ -165,11 +172,19 @@
       current(revision);
       try {
         const m=window.KFMeter;
+        // Yield during long true-peak scans. Abort between blocks if the
+        // session closes or the working revision changes.
+        const {truePeak,spectrum}=await m.masteringAsync(b,()=>current(revision));
         const loud=m.loudness(b);
-        stats={...sourceStats({...loud,...m.bands(b)}),lufs:num(loud.lufs)};
-      } catch { throw new CommandError('RENDER_FAILED'); }
+        stats={...sourceStats({...loud,...m.bands(b)}),lufs:num(loud.lufs),truePeak:num(truePeak),
+          spectrum:spectrum.map(({hz,db})=>({hz:num(hz),db:Number.isFinite(db)?Math.round(db*100)/100:null}))};
+      } catch (e) {
+        if(e instanceof CommandError) throw e;
+        throw new CommandError('RENDER_FAILED');
+      }
       check(b.length>0 && Number.isFinite(b.duration) && [1,2].includes(b.numberOfChannels) &&
         b.sampleRate===48000 && [stats.peak,stats.rms,stats.bass,stats.mid,stats.treble].every(Number.isFinite),'RENDER_FAILED');
+      current(revision);
       return {revision,duration:b.duration,sampleRate:b.sampleRate,channels:b.numberOfChannels,...stats};
     }
     function stage(s,requestId,edits) {
@@ -199,6 +214,13 @@
         const s=current(args.revision);
         check(s.mix.tracks.length>0,'NO_AUDIO');
         if(name==='measure_mix') return await measure(s);
+        if(name==='measure_preview') {
+          // Use the exact proposal validation and rounding without consuming a
+          // request ID, touching a staged offer or changing the working mix.
+          const {p,changes}=validated(canonical(args.edits),s);
+          const stats=await measure({mix:p.mix,revision:s.revision});
+          return {...stats,edits:changes};
+        }
         check(matches(args.requestId,token));
         return stage(s,args.requestId,canonical(args.edits));
       } catch (e) {

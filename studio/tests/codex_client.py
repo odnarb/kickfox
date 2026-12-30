@@ -52,8 +52,8 @@ class Codex:
         self.thread = result["thread"]["id"]
         for _ in range(15):
             available = await self.list_tools()
-            if {t.name for t in available.tools} == {"get_session","measure_mix","propose_mix"}:
-                print("Windows Codex found the three Studio tools.")
+            if {t.name for t in available.tools} == {"get_session","measure_mix","measure_preview","propose_mix"}:
+                print("Windows Codex found the four Studio tools.")
                 return
             await asyncio.sleep(0.5)
         raise RuntimeError("MCP startup failed. Check the Studio SDK and Codex app-server version.")

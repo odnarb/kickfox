@@ -1,8 +1,10 @@
 # Kickfox Studio 0.5 for Windows
 
-Keep the folder together. For recording, composing, arranging, mastering and WAV export, open **Kickfox-Studio.exe**. For the complete workflow, start **Start-Studio.cmd**. The launcher adds the local helper used for Codex, VST3 effects, stem separation, optional Ollama models and MP3 export. The console closes with the editor. Direct and helper launches have separate drafts. For first-time Codex setup use **Connect-Codex.cmd** from this same folder. Use **Ctrl S** and **Project → Open project file** to move a project with its audio.
+2026-12-30 | 6.3 Astra | Pro | Fast mode off
 
-The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. The helper also needs Python. Its only network listener is on the loopback interface. No account or cloud upload is needed.
+Keep the folder together. For recording, composing, arranging, mastering and WAV export, open **Kickfox-Studio.exe**. For the complete workflow, start **Start-Studio.cmd**. The launcher adds the local helper used for Codex, VST3 effects, stem separation, optional Ollama models and MP3 export. The helper closes with the editor. Direct and helper launches have separate drafts. For first-time Codex setup use **Connect-Codex.cmd** from this same folder. Use **Ctrl S** and **Project → Open project file** to move a project with its audio.
+
+The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. The helper also needs Python. Its only network listener is on the loopback interface. Local audio tools work offline. Optional embedded chat uses your signed-in Codex account and sends your messages, settings and measurements to the model.
 
 ## Record a take
 
@@ -19,6 +21,7 @@ Recording uses 48 kHz. Choose devices that support that rate. The transport stay
 ## Arrange and finish
 
 - **Tools → Arrange sections** treats tracks as sequential clips. Choose track order, rising energy or a build followed by a quieter ending. Specify crossfade length. This moves layered stems apart, so use this on separate sections. Start times and both fades appear in the review list.
+- **Tools → Mastering** measures the full song, displays its spectrum and checks a master gain change against your loudness target and true-peak ceiling. **Preview gain** preserves all other settings, including the current Peak guard switch. Review the rendered LUFS and estimated dBTP before choosing **Keep mix**.
 - **Tools → Mix and master** can rebalance tracks or leave channel settings alone. Choose a loudness target and compare the measured full mix with the preview. A soft ceiling controls sample peaks. Check the actual LUFS readout and listen for lost dynamics. The meter reports sample peaks only.
 - The default assistant uses local analysis. When a supported local Ollama text model is installed and running, the launcher offers it for section order and mixing suggestions. The editor validates the returned data. No suggestions are kept automatically. Codex pairing is documented in [MCP setup](MCP-SETUP.md).
 - **Tools → VST3 effects** lists trusted x64 effects installed under the Windows Common Files VST3 folder. Studio loads only the effect you choose. Plug-ins run as your Windows account in a separate process. Install effects from sources you trust. Adjust normalized parameters, render, listen, and choose whether to keep the new audio. Undo restores the previous source. This offline stereo workflow compensates for reported latency and preserves the clip length. It excludes effect tails beyond the clip, live inserts, plug-in windows, instruments and sidechains.

@@ -141,7 +141,7 @@ def setup():
         if not registered(cli):
             raise ValueError("Registration could not be verified. Check 'codex mcp get kickfox-studio'.")
     print("Codex registration verified. In Studio choose Connect Codex > Enable for this song.")
-    print("Start a fresh local Codex chat. Paste the prompt from Studio and review the proposal there.")
+    print("In AI engineer, type your message and choose Send. Review proposals in Studio.")
 
 
 if __name__ == "__main__":

@@ -198,7 +198,7 @@ def encode(wav, query, client):
 
 
 # The browser credential and the opt-in MCP credential are separate. The latter
-# only authorizes three bounded messages for the paired tab to interpret.
+# only authorizes four bounded messages for the paired tab to interpret.
 PAIR_FILE = Path.home() / ".kickfox" / "session.json"
 PAIR_TTL = 3600
 POLL_TTL = 90
@@ -276,7 +276,7 @@ def check_tool(tool, args):
         raise invalid
     if tool == "get_session" and not args:
         return
-    if tool not in ("measure_mix", "propose_mix"):
+    if tool not in ("measure_mix", "measure_preview", "propose_mix"):
         raise invalid
     if not isinstance(args.get("revision"), str) or not TOKEN_ID.fullmatch(args["revision"]):
         raise invalid
@@ -284,7 +284,11 @@ def check_tool(tool, args):
         if set(args) != {"revision"}:
             raise invalid
         return
-    if set(args) != {"revision", "requestId", "edits"} or not isinstance(args["requestId"], str) or not TOKEN_ID.fullmatch(args["requestId"]):
+    if tool == "measure_preview":
+        if set(args) != {"revision", "edits"}:
+            raise invalid
+    elif (set(args) != {"revision", "requestId", "edits"}
+          or not isinstance(args["requestId"], str) or not TOKEN_ID.fullmatch(args["requestId"])):
         raise invalid
     if not isinstance(args["edits"], list) or not 1 <= len(args["edits"]) <= 65:
         raise invalid
@@ -309,15 +313,121 @@ def check_tool(tool, args):
                 raise invalid
 
 
+class ChatTurn:
+    """One request bound to the original song grant, even during reconnects."""
+
+    def __init__(self, pairing, session, data):
+        self.pairing = pairing
+        self.session = session
+        self.key = pairing.key
+        self.revision = data["revision"]
+        self.prompt = data["prompt"].strip()
+        self.state = {"id": data["turnId"], "status": "running", "text": ""}
+        self.read = self.measured = False
+        self.preview = None
+        self.staged = False
+        # Clients may reuse a request ID after dismissing an earlier offer.
+        # Keep retries idempotent within a turn and independent across turns.
+        self.offer_id = "chat-" + secrets.token_urlsafe(18)
+
+    def update(self, **changes):
+        with self.pairing.lock:
+            if self.pairing.chat is self:
+                self.state.update(changes)
+
+    def tool(self, name, args):
+        # Dynamic tools use the same queue, allowlist and revision checks as
+        # external MCP. Only a measured candidate may become a chat offer.
+        try:
+            check_tool(name, args)
+            if name != "get_session" and (not self.read or args["revision"] != self.revision):
+                raise RuntimeError("Read the requested revision before using mix tools.")
+            if name == "propose_mix":
+                if self.staged:
+                    raise RuntimeError("There is already a proposal for this turn.")
+                if not self.measured or sorted(args["edits"], key=lambda e: e["track"]) != self.preview:
+                    raise RuntimeError("Call measure_mix and measure_preview with the exact proposed edits first.")
+            self.update(activity=name)
+            wire_args = dict(args, requestId=self.offer_id) if name == "propose_mix" else args
+            response = self.pairing.call(self.key, {"tool": name, "args": wire_args}, None, turn=self)
+        except Problem as error:
+            raise RuntimeError(str(error)) from None
+        if "error" in response:
+            raise RuntimeError(response["error"])
+        result = response["result"]
+        if result.get("revision") != self.revision:
+            raise RuntimeError("The song changed. Stop and ask for a new request.")
+        if name == "get_session":
+            self.read = True
+        elif name == "measure_mix":
+            self.measured = True
+        elif name == "measure_preview":
+            self.preview = sorted(result["edits"], key=lambda e: e["track"])
+        elif name == "propose_mix":
+            self.staged = True
+            result = dict(result, requestId=args["requestId"])
+        self.update(activity="")
+        return result
+
+    def run(self):
+        try:
+            text = self.session.turn(self.prompt, self.revision, self.tool,
+                                     lambda part: self.update(text=part[:16384]))
+            self.update(status="done", text=text[:16384])
+        except RuntimeError as error:
+            self.update(status="error", error=str(error)[:400])
+        except Exception:
+            self.update(status="error", error="Codex stopped unexpectedly. Reconnect or use Copy prompt.")
+
+
 class Pairing:
     def __init__(self, port):
         self.port = port
         self.lock = threading.Lock()
         self.key = self.pending = self.page = self.last_seen = self.expires = None
+        self.chat = self.session = None
+
+    def _end_chat(self):
+        # Called with the pairing lock held. Invalidate the turn before
+        # releasing its worker or an old request could target the next song.
+        self.chat = None
+        if self.pending and "chatId" in self.pending["command"]:
+            self.pending["reply"] = {"error": "Request stopped."}
+            self.pending["event"].set()
+            self.pending = None
+        if self.session:
+            session, self.session = self.session, None
+            threading.Thread(target=session.close, daemon=False).start()
+
+    def _chat_request(self, data):
+        if (not self.key or self.page != data["pageId"]
+                or data.get("grantId") != self.identity):
+            raise Problem(403, "Reconnect Codex for this song.")
+        if data["action"] == "cancelChat":
+            if self.chat and data.get("turnId") == self.chat.state["id"]:
+                self._end_chat()
+            return
+        if (set(data) != {"action", "pageId", "grantId", "revision", "prompt", "turnId"}
+                or any(not isinstance(data[k], str) or not TOKEN_ID.fullmatch(data[k])
+                       for k in ("revision", "turnId"))
+                or not isinstance(data["prompt"], str) or not data["prompt"].strip()
+                or len(data["prompt"]) > 1500):
+            raise Problem(400, "Send a message of up to 1,500 characters.")
+        if self.chat:
+            if self.chat.state["id"] == data["turnId"]:
+                return  # Duplicate POST after a lost acknowledgement.
+            if self.chat.state["status"] == "running":
+                raise Problem(409, "Wait for the current reply or stop it first.")
+        if not self.session:
+            from codex_chat import ChatSession
+            self.session = ChatSession()
+        self.chat = ChatTurn(self, self.session, data)
+        threading.Thread(target=self.chat.run, daemon=True).start()
 
     def _drop(self):
         if not self.key:
             return
+        self._end_chat()
         self.key = self.page = self.last_seen = self.expires = None
         if self.pending:
             self.pending["reply"] = {"error": "Studio disconnected."}
@@ -370,6 +480,8 @@ class Pairing:
                 self.key, self.page, self.identity, self.expires = secret, page, identity, expiry
                 self.heartbeat = time.monotonic()
                 self.deadline = self.heartbeat + PAIR_TTL
+            elif action in ("chat", "cancelChat"):
+                self._chat_request(data)
             elif action == "disable":
                 self._drop()
             elif action not in ("status", "poll", "result"):
@@ -392,15 +504,19 @@ class Pairing:
                     raise Problem(400, "A result or error is required.")
                 self.pending = None
                 pending["event"].set()
-            return {"enabled": active, "lastSeen": self.last_seen if active else None,
+            return {"enabled": active, "grantId": self.identity if active else None,
+                    "chat": self.chat.state.copy() if active and self.chat else None,
+                    "lastSeen": self.last_seen if active else None,
                     "expiresAt": self.expires if active else None, "command": command}
 
-    def call(self, key, raw, client):
+    def call(self, key, raw, client, *, turn=None):
         with self.lock:
             self._expire()
             if not self.key or not secrets.compare_digest(self.key.encode(), key.encode()):
                 raise Problem(403, "Enable Codex in the current Studio window.")
-            data = json.loads(raw)
+            if turn is not None and self.chat is not turn:
+                raise Problem(409, "This request has ended.")
+            data = raw if turn is not None else json.loads(raw)
             if not isinstance(data, dict) or set(data) != {"tool", "args"}:
                 raise Problem(400, "Expected a mix command.")
             check_tool(data["tool"], data["args"])
@@ -409,8 +525,11 @@ class Pairing:
             self.last_seen = int(time.time() * 1000)
             job = {"command": dict(data, id=secrets.token_urlsafe(16)), "sent": False,
                    "event": threading.Event(), "reply": None}
+            if turn is not None:
+                job["command"]["chatId"] = turn.state["id"]
             self.pending = job
-        with watch_disconnect(client, job["event"].set):
+        watcher = watch_disconnect(client, job["event"].set) if client is not None else contextlib.nullcontext()
+        with watcher:
             job["event"].wait(CALL_TIMEOUT)
         with self.lock:
             if self.pending is job:
@@ -600,5 +719,25 @@ def main():
         sys.exit(native_window(server, NATIVE))
 
 
+def windowed_main():
+    """Show startup errors even when pythonw has no console."""
+    import ctypes
+
+    try:
+        main()
+    except SystemExit as status:
+        if not status.code:
+            return
+        message = (status.code if isinstance(status.code, str)
+                   else "The Studio window closed unexpectedly. Check your Windows build.")
+    except OSError:
+        message = "Cannot open Studio. Check the desktop installation and local port access."
+    ctypes.windll.user32.MessageBoxW(None, message, "Kickfox Studio", 0x10)
+    raise SystemExit(1)
+
+
 if __name__ == "__main__":
-    main()
+    if sys.platform == "win32" and sys.argv[1:] == ["--windowed"]:
+        windowed_main()
+    else:
+        main()

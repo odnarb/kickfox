@@ -10,7 +10,7 @@ from mcp.client.stdio import stdio_client
 
 async def inspect_mix(client):
     tools = {tool.name for tool in (await client.list_tools()).tools}
-    if tools != {"get_session", "measure_mix", "propose_mix"}:
+    if tools != {"get_session", "measure_mix", "measure_preview", "propose_mix"}:
         raise RuntimeError("Unexpected Studio tool list. Check the installed server.")
 
     async def read(method, args):
@@ -42,7 +42,7 @@ async def main():
         return "n/a" if data[name] is None else f"{data[name]:.2f}"
 
     print(f"Studio MCP OK | {count} tracks | {data['duration']:.2f} s | "
-          f"{level('lufs')} LUFS | sample peak {level('peak')} dBFS")
+          f"{level('lufs')} LUFS | sample peak {level('peak')} dBFS | true peak estimate {level('truePeak')} dBTP")
     print("The local server measured the working mix. No proposal was sent.")
     return 0
 

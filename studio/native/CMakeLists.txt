@@ -74,7 +74,7 @@ install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_
 install(FILES "${editor}" DESTINATION . COMPONENT Studio)
 set(kit "${CMAKE_CURRENT_SOURCE_DIR}/..")
 install(FILES "${kit}/Start-Studio.cmd" "${kit}/Connect-Codex.cmd" "${kit}/setup_codex.py" "${kit}/check_codex.py"
-    "${kit}/bridge.py" "${kit}/production.py" "${kit}/stems.py"
+    "${kit}/bridge.py" "${kit}/codex_chat.py" "${kit}/production.py" "${kit}/stems.py"
     "${kit}/kickfox_mcp.py" "${kit}/COMPOSE.md" "${kit}/PRODUCTION.md" "${kit}/MCP-SETUP.md"
     DESTINATION . COMPONENT Studio)
 install(FILES "${kit}/src/tools.json" DESTINATION src COMPONENT Studio)

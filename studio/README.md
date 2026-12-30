@@ -57,13 +57,14 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 
 The latest draft uses the local WebView2 profile when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ between profiles, application paths and ports. Check that your download completed before replacing a draft.
 
-## Four ways to get a mix
+## Ways to get a mix
 
 | Mode | How it works |
 | --- | --- |
 | Quick tools | A rules-based pass examines source RMS, peak, frequency balance, overlap and track labels. It can balance layers, blend adjacent sections, adjust dynamics, pan and room, and set master headroom. |
 | AI engineer · copy and paste | Write a request and press the copy button. Review the generated instructions and paste them into Codex or ChatGPT. Paste the JSON response back into Studio and choose **Preview AI edits**. |
-| Connect Codex · MCP | Open **Connect-Codex.cmd**, enable the song, and copy the prompt into local Codex. Measurements and proposals return through MCP. You control playback, approval and export. |
+| AI engineer · Codex chat | Open **Connect-Codex.cmd** once for setup. In Studio, enable the song, type a request and press **Send**. Ask follow-up questions while connected. Review measured changes, then audition, adjust or dismiss them. |
+| External Codex · MCP | Use **Copy prompt** for a separate local CLI client. The four Studio tools can inspect the mix, measure the current song or a candidate, and stage edits. |
 | AI engineer · local model | Start the optional desktop helper with an installed local Ollama text model. Choose the model and submit your request. No model is bundled or downloaded. |
 
 Try “make the bass heavier,” “soften the high frequencies,” “give the piano more space,” “pan track 2 left 25%,” or “fade out 2s.” Instrument-specific space needs an identifiable separate part. For compound requests use **AI engineer**. With a specific artistic goal, mention what should remain untouched.
@@ -74,11 +75,17 @@ For a pasted or local request the model receives your typed instruction, anonymo
 
 Run **Start-Studio.cmd** with Python 3.9 or later for the optional local services, including offline VST3 processing and MP3 encoding. The Codex adapter needs Python 3.10 or later. Local stem separation has [its own setup](PRODUCTION.md#optional-model-setup). It starts the same Windows executable with an optional helper. The helper exits with build instructions if the desktop installation is incomplete.
 
-Keep the helper terminal open. It serves the editor to the native window on loopback at port 47637 or a free fallback port. The executable receives its temporary URL through a private pipe. Closing Studio stops the helper.
+With a configured Windows virtual environment, the helper uses `pythonw.exe` in the background. If the launcher falls back to a terminal, leave it open. The helper serves the editor to the native window on loopback at port 47637 or a free fallback port. The executable receives its temporary URL through a private pipe. Closing Studio stops the helper.
 
 - For direct local AI, start Ollama with an installed compatible local text model on 127.0.0.1 port 11434 before opening the helper. Refresh Studio after saving if no model appears.
 - For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export needs neither the launcher nor FFmpeg.
 - The mix assistant sends measurements and control values. Stem separation passes audio to a local model only when you choose that tool. FFmpeg receives WAV bytes locally when you request MP3.
+
+## Check the master
+
+Choose **Quick tools → Mastering** or **Tools → Mastering**. Inspect the full working mix, then set a loudness goal and a true-peak ceiling. **Preview gain** checks a fresh native render without playing or committing it. If a goal would exceed the ceiling, the preview favors the ceiling and reports the achievable loudness. Adjusting a fader after this check invalidates the measurements.
+
+The true-peak meter estimates intersample peaks at four times the 48 kHz sample rate. The spectrum summarizes 31 third-octave bands from up to 64 windows across the song. Point to a band or use the arrow keys to read its level. These measurements describe the rendered mix before encoding. A lossy encode can change its peak.
 
 ## Deliver to Kickfox
 
@@ -118,7 +125,7 @@ studio\.venv\Scripts\python.exe studio\verify.py
 
 The portable tests use an isolated WebView2 test double that acknowledges native messages and returns a calibration signal. They exercise selection, editing, session persistence, handoff, encoders, permission checks, the official MCP SDK and rejection of launches outside the desktop host. The test double is excluded from the editor package. Real playback, render fidelity and Windows driver behavior require the native checks. The optional `--player` switch checks the player import path with the test WAV after `npm run preview:build`.
 
-The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order and mastering. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
+The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order, metering, mastering, chat and preview parity. It drives the app-server protocol against a simulated subprocess and the editor with a scripted assistant. Real Windows account access and model quality require a live test. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
 
 **Next acceptance run** — Use the Windows app with a real output device. Enable Codex for the demo, request the two fades in [MCP-SETUP.md](MCP-SETUP.md), compare A and B at matched levels, keep one adjustment and undo it. Render the restored mix and verify the 35-second file. Then repeat with two of your own sections.
 

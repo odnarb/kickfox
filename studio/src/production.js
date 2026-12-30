@@ -13,6 +13,7 @@ function openProduction(){
     tool('sequence','workflow','Arrange sections','Sequence clips by energy or use a local model',mix.tracks.length<2)+
     tool('parts','layers','Separate stems','Drums, bass, vocals and other instruments',!t)+
     tool('fx','plug','VST3 effects','Process the selected clip with an installed effect',!t)+
+    tool('mastering','chart-spline','Mastering','Spectrum, true peak and loudness target',!t)+
     tool('finish','gauge','Mix and master','Balance tracks and match a loudness target',!t)+'</div>')
   dialog.querySelectorAll('[data-tool]').forEach(b=>b.onclick=async()=>{
     try{
@@ -20,6 +21,7 @@ function openProduction(){
       if(action==='new'||action==='pattern')return openComposer(action==='new')
       if(action==='capture')return await openRecording()
       engine.pause()
+      if(action==='mastering')return await openMastering()
       if(action==='finish')return masterDialog()
       if(action==='sequence')return sequenceDialog()
       if(span(t)<.1||span(t)>900)throw Error('Choose a clip between 0.1 seconds and 15 minutes.')

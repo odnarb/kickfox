@@ -11,7 +11,7 @@
   },
   {
     "name": "measure_mix",
-    "description": "Render the full working mix locally at a specific revision. Return integrated LUFS (null if unavailable), sample peak, RMS and bass, mid and treble RMS in dBFS. No audio leaves Studio.",
+    "description": "Measure the full working mix locally at a specific revision. Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -27,8 +27,118 @@
     }
   },
   {
+    "name": "measure_preview",
+    "description": "Measure a candidate against the working revision without staging, playback or changes. Compare with measure_mix, then pass the returned edits to propose_mix for human review if appropriate. Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:-]{1,128}$"
+        },
+        "edits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 65,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "track": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,80}$",
+                    "not": {
+                      "const": "master"
+                    }
+                  },
+                  "gain": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 12
+                  },
+                  "pan": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "low": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "mid": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "high": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 12
+                  },
+                  "compress": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "space": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "fadeIn": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1200
+                  },
+                  "fadeOut": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1200
+                  }
+                },
+                "required": [
+                  "track"
+                ],
+                "minProperties": 2
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "track": {
+                    "const": "master"
+                  },
+                  "gain": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 12
+                  },
+                  "limit": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "track"
+                ],
+                "minProperties": 2
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "edits"
+      ]
+    }
+  },
+  {
     "name": "propose_mix",
-    "description": "Stage a reversible preview for human review. Supply a fresh requestId and one absolute edit per affected stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Retry an identical request with the same ID. No playback or commit.",
+    "description": "Stage a reversible preview for human review. Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Supply a fresh requestId. Retry an identical request with the same ID. No playback or commit.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

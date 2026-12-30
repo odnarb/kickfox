@@ -45,7 +45,7 @@ function drawInspector(){
   }else if(t&&inspector==='clip'){
     area='<div class="clipFields">'+field('Clip name','clip',t.name,false,locked)+[['start','Start (s)'],['in','Source in'],['out','Source out'],['fadeIn','Fade in (s)'],['fadeOut','Fade out (s)']].map(([k,l])=>field(l,k,rnd(t[k]),true,'min="0" '+locked)).join('')+btn('clipSave','check','Update','line','Apply clip settings',locked)+'</div>'
   }else if(t){
-    area='<div class="masterTools">'+dial('master',m.master,locked)+'<div><label class="pair"><input id="limit" type="checkbox" '+(m.limit?'checked ':'')+locked+'>Peak guard</label><p>Soft clip · −1 dBFS ceiling</p></div><div>'+btn('analyze','activity','Measure mix','line')+'<p id="analysis">Whole song · before encoding</p></div></div>'+meter(m,locked)
+    area='<div class="masterTools">'+dial('master',m.master,locked)+'<div><label class="pair"><input id="limit" type="checkbox" '+(m.limit?'checked ':'')+locked+'>Peak guard</label><p>Soft clip · −1 dBFS ceiling</p></div><div>'+btn('analyze','activity','Measure mix','line')+btn('mastering','chart-spline','Mastering','line','Mastering',locked)+'<p id="analysis">Whole song · before encoding</p></div></div>'+meter(m,locked)
   }
   $('#inspect').innerHTML='<div class="tabs row">'+tab('mixer','Track controls')+tab('clip','Clip timing')+tab('master','Master')+
   '<div class="grow"></div>'+(t?'<span class="selectedName" style="color:'+trackColor(t)+'">'+icon('audio-lines',15)+esc(t.name)+'</span>':'')+btn('reset','rotate-ccw','','','Reset '+(inspector==='master'?'master':'track settings'),locked||(!t?'disabled':''))+'</div><div class="controls">'+area+'</div>'
@@ -153,14 +153,15 @@ function drawAside(){
   html+='<div class="asideMain"><div class="seg switch">'+btn('quick','audio-lines','Quick tools','','Quick tools','aria-pressed="'+!ai+'"')+btn('ai','sparkles','AI engineer','','AI engineer','aria-pressed="'+ai+'"')+'</div>'
   if(!ai){
     html+='<h3>'+(n?'Mix the session':'Add a recording')+'</h3><p>'+(n?'Balance levels, tone and dynamics '+(n===1?'on your recording':n===2?'across both tracks':'across all '+n+' tracks')+'. Review each change by ear.':'Start with a song, a few sections or individual instrument tracks.')+'</p>'+
-    btn(n?'automix':'import',n?'wand-sparkles':'plus',n?'Preview full mix':'Import audio','primary full')+(project.passes?.length?btn('decisions','history','Review mix decisions','full'):'')+
+    btn(n?'automix':'import',n?'wand-sparkles':'plus',n?'Preview full mix':'Import audio','primary full')+btn('mastering','chart-spline','Mastering','line full kfMastering','Mastering',unavailable?'disabled':'')+(project.passes?.length?btn('decisions','history','Review mix decisions','full'):'')+
     '<h4>Quick adjustments</h4><div class="suggestions">'+(overlap?action('blend','Smooth the join','Smooth the join'):'')+
     action('audio-lines','Make the bass heavier','Make the bass heavier')+action('waves','Soften the highs','Soften the high frequencies')+action('sliders-horizontal','Set master level','Master the mix')+'</div>'
     if(n&&overlap)html+=overlapHint()
   }else if(linkEnabled&&!wait){
-    a.innerHTML=html+codexPanel(overlap)
+    a.innerHTML=html+codexPanel(overlap);chatScroll()
     return
   }else{
+    if(token)html+=btn('connect','plug-zap','Connect Codex','line full chatConnect')
     html+=btn('produce','blocks','Production tools','line full','Open production tools',unavailable?'disabled':'')
     html+=(project.demo&&mix.tracks.length===2&&JSON.stringify(mix)===JSON.stringify(project.versions[0]?.mix)?'<h3>Foxfire</h3><p>Hear a prepared AI pass on this demo, then adjust any change.</p>'+btn('demoPass','play','Preview AI demo mix','line full'):'')+'<h3>Direct a mix</h3><p>Uses your request, settings and measurements. Audio files stay here.</p>'+
     (local?'<label>Local Ollama model<select id="aiModel">'+api.models.map(x=>'<option '+(aiModel===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select></label>':'<p>Copy a mix request into Codex or ChatGPT, then paste its JSON reply here. The desktop kit also supports local Ollama.</p>')+
@@ -175,7 +176,7 @@ function drawAside(){
 async function sendRequest(){
   canEdit();assistantError=''
   if(agentMode==='quick')return localPlan(request||'Mix the session')
-  if(linkEnabled)return copyCodexPrompt()
+  if(linkEnabled)return sendChat()
   const snapshot=JSON.stringify(mix),context=KFGuide.prompt(request||'Mix and master the whole session',mix,selection)
   if(!$('#aiModel')){
     instructions=context;pasteContext=snapshot;typedReply='';drawAside()

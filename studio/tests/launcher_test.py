@@ -1,5 +1,6 @@
 """Exercise the Windows launcher without opening a window, port or real project."""
 from contextlib import ExitStack, redirect_stdout
+import ctypes
 import io
 import shutil
 import subprocess
@@ -74,6 +75,19 @@ class LauncherTests(unittest.TestCase):
                 self.native.assert_not_called()
                 self.run.assert_not_called()
                 present.unlink()
+
+    def test_windowed_startup_explains_missing_host(self):
+        with patch.object(ctypes, "windll", create=True) as dll:
+            with self.assertRaises(SystemExit) as result:
+                bridge.windowed_main()
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn("build_windows.py", dll.user32.MessageBoxW.call_args.args[1])
+            self.server_type.assert_not_called()
+
+    def test_clean_window_exit_needs_no_alert(self):
+        with patch.object(ctypes, "windll", create=True) as dll, patch.object(bridge, "main", side_effect=SystemExit(0)):
+            bridge.windowed_main()
+            dll.user32.MessageBoxW.assert_not_called()
 
     def test_native_launch_uses_private_pipe_and_returns_window_exit_code(self):
         self.exe.touch()

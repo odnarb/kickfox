@@ -152,6 +152,7 @@ function proposalStart(p,autoplay=true){
 }
 function proposalFinish(keep){
   const prev=proposal;if(!prev)return
+  chatDecision(prev,keep?'Kept in working mix':'Preview discarded')
   proposal=null;listenA=false;request='';$('#app').classList.remove('mobilePanel')
   if(keep){rememberPass(prev);commit(prev.title,prev.mix);tip('Applied '+prev.title+' · Ctrl Z to undo')}
   else{

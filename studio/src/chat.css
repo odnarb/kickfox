@@ -1,0 +1,38 @@
+/* The composer stays in reach while the transcript scrolls independently. */
+#aside:has(.chatLog) .scene{height:68px}
+#aside:has(.chatLog) .asideMain{flex:none;overflow:visible}
+#aside:has(.chatLog) .connectionBanner{min-height:0;height:54px;margin:10px 0 5px}
+#aside:has(.chatLog) .connectionBanner span{min-width:0;white-space:normal}
+#aside:has(.chatLog) .connectionBanner small{font-size:11.5px}
+.chatLog{flex:1;min-height:0;overflow:auto;padding:4px 17px 12px;overscroll-behavior:contain}
+.chatLog h3{margin-top:13px;font-size:16px}
+.chatLog p{font-size:13px;line-height:1.5}
+.chatLog .suggest{margin-bottom:1px}
+.chatTurn{margin:14px 0 18px;font:14px/1.48 'Segoe UI',sans-serif;overflow-wrap:anywhere;user-select:text}
+.yourMessage{white-space:pre-wrap;background:#233559;border-radius:13px 13px 2px 13px;padding:9px 13px;margin:0 0 13px 18px;color:var(--ink)}
+.agentName,.chatState,.chatDecision{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--aqua);font-weight:600;margin:8px 0}
+.agentMessage{white-space:pre-wrap;overflow-wrap:anywhere;color:#e0e8fa;user-select:text;line-height:1.55}
+.agentMessage:empty{display:none}
+.chatState{font-weight:400;color:var(--muted)}
+.chatState i{width:7px;height:7px;background:var(--aqua);border-radius:50%;box-shadow:0 0 8px #66dfd088}
+.chatLog .chatError{color:#ffb694;margin:6px 0 0}
+.chatComposer{padding:9px 16px 12px;border-top:1px solid var(--outline)}
+.chatComposer textarea{width:100%;border-radius:9px;padding:11px;resize:none;line-height:1.45;background:#111e36}
+.chatComposer .copyFallback{padding:0 4px;font-size:12px}
+.chatComposer .primary,.chatComposer .line{height:34px}
+.chatComposer small{padding-top:7px;font-size:11px}
+.chatCompare{display:grid;grid-template-columns:1fr auto auto;gap:5px 10px;padding:11px 12px;border-radius:9px;background:#15233d;font:12px/1.4 var(--mono);margin:15px 0}
+.chatCompare span{font:12px 'Segoe UI',sans-serif;color:var(--muted)}
+.chatCompare :nth-child(3n),.chatCompare :nth-child(3n+2){text-align:right}
+.chatCompare :nth-child(3n){color:var(--aqua)}
+#offerReply{margin:12px 0;font-size:13.5px}
+.chatConnect{margin:12px 0 6px}
+.kfMastering{margin-top:8px}
+@media(max-height:760px){
+ #aside:has(.chatLog) .scene{height:44px}
+ #aside:has(.chatLog) .scene h2{bottom:8px}
+ #aside:has(.chatLog) .connectionBanner{height:43px;margin-top:6px}
+ .chatComposer textarea{height:57px}
+ .chatComposer small{padding-top:4px}
+ .chatComposer{padding-block:7px}
+}

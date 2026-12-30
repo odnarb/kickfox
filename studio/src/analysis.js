@@ -1,5 +1,5 @@
 /* Synchronous local measurements. Use the 48 kHz mono or stereo buffers from
-   KFNativeAudio. Sample peak is a sample maximum, not an oversampled true peak. */
+   KFNativeAudio. Keep loudness().peak (sample maximum) separate from dBTP. */
 (() => {
   'use strict';
   const sampleRate = 48000;
@@ -114,5 +114,147 @@
     return {bass:toDb(bass / n), mid:toDb(mid / n), treble:toDb(treble / n)};
   }
 
-  window.KFMeter = Object.freeze({loudness, bands});
+  // Estimate peaks at 4× the sample rate, including the original samples.
+  // A 32-tap Blackman-windowed sinc interpolates each fractional phase. The
+  // 3/4 phase reverses the 1/4 phase. Normalize each phase to unity DC gain.
+  function phase(fraction) {
+    const taps = Float64Array.from({length:32}, (_, i) => {
+      const x = i - 15 - fraction;
+      const a = Math.PI*x/16;
+      const window = .42 + .5*Math.cos(a) + .08*Math.cos(2*a);
+      return window * Math.sin(Math.PI*x) / (Math.PI*x);
+    });
+    const sum = taps.reduce((s,x) => s+x, 0);
+    return taps.map(x => x/sum);
+  }
+  const quarter = phase(.25), half = phase(.5);
+  const norm = coefficients => coefficients.reduce((s,x) => s+Math.abs(x), 0);
+  const maxGain = Math.max(norm(quarter), norm(half));
+
+  function peakBlock(data, length, peak) {
+    // Include all 32 taps in the local bound. Skip interpolation only where
+    // even the triangle inequality cannot exceed a known peak.
+    for (let first = 0; first < length; first += 64) {
+      const end = Math.min(first+64, length);
+      let local = 0;
+      for (let i = first; i < end+31; i++) local = Math.max(local, Math.abs(data[i]));
+      peak = Math.max(local, peak);
+      if (local*maxGain <= peak) continue;
+      for (let i = first; i < end; i++) {
+        let a = 0, b = 0, c = 0;
+        for (let j = 0; j < 16; j++) {
+          const x = data[i+j], y = data[i+31-j];
+          a += x*quarter[j] + y*quarter[31-j];
+          b += (x+y)*half[j];
+          c += y*quarter[j] + x*quarter[31-j];
+        }
+        peak = Math.max(peak, Math.abs(a), Math.abs(b), Math.abs(c));
+      }
+    }
+    if (!Number.isFinite(peak)) throw Error('Cannot measure invalid audio samples.');
+    return peak;
+  }
+
+  const centers = [20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,
+    800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000];
+
+  // Take evenly distributed Hann windows across the render. Cap the FFT
+  // budget per song. This is a spectral overview, not a peak detector.
+  function* spectrum(buffer) {
+    const n = 16384, size = Math.min(n, buffer.length);
+    const count = Math.min(64, 1 + Math.ceil((buffer.length-size)/(n/2)));
+    const energy = new Float64Array(centers.length);
+    const real = new Float64Array(n), imag = new Float64Array(n);
+    const sine = new Float64Array(n/2), cosine = new Float64Array(n/2);
+    const reverse = new Uint16Array(n), band = new Int8Array(n/2);
+    const win = new Float64Array(size);
+    let scale = 0;
+    for (let i = 0; i < size; i++) {
+      win[i] = .5 - .5*Math.cos(2*Math.PI*(i+.5)/size);
+      scale += win[i]**2;
+    }
+    for (let i = 0; i < n; i++) reverse[i] = (reverse[i >> 1] >> 1) | ((i & 1)*n/2);
+    for (let k = 1; k < n/2; k++) {
+      sine[k] = Math.sin(-2*Math.PI*k/n);
+      cosine[k] = Math.cos(2*Math.PI*k/n);
+      band[k] = 17 + Math.round(3*Math.log2(k*sampleRate/n/1000));
+    }
+    cosine[0] = 1;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const data = buffer.getChannelData(ch);
+      for (let frame = 0; frame < count; frame++) {
+        const start = count === 1 ? 0 : Math.round(frame*(buffer.length-size)/(count-1));
+        if (size < n) real.fill(0);
+        imag.fill(0);
+        for (let i = 0; i < size; i++) real[reverse[i]] = data[start+i]*win[i];
+        // In-place, radix-2 FFT.
+        for (let width = 2; width <= n; width *= 2) {
+          const step = n/width;
+          for (let base = 0; base < n; base += width) {
+            for (let k = 0; k < width/2; k++) {
+              const left = base+k, right = left+width/2;
+              const c = cosine[k*step], s = sine[k*step];
+              const x = c*real[right]-s*imag[right], y = s*real[right]+c*imag[right];
+              real[right] = real[left]-x; imag[right] = imag[left]-y;
+              real[left] += x; imag[left] += y;
+            }
+          }
+        }
+        // Sum power before converting to dB. The negative half mirrors the
+        // positive frequencies. DC and the Nyquist bin are outside our bands.
+        for (let k = 1; k < n/2; k++) {
+          const index = band[k];
+          if (index >= 0 && index < centers.length) energy[index] += real[k]**2 + imag[k]**2;
+        }
+        yield;
+      }
+    }
+    const denominator = n*scale*count*buffer.numberOfChannels;
+    return centers.map((hz,i) => ({hz,db:energy[i] ? toDb(2*energy[i]/denominator) : null}));
+  }
+
+  function* scan(buffer, includeSpectrum) {
+    check(buffer);
+    const block = 96000, scratch = new Float32Array(block+31);
+    let peak = 0;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const data = buffer.getChannelData(ch);
+      // Zero-extend both ends, including the interpolation filter's tails.
+      for (let first = -16; first < buffer.length+15; first += block) {
+        const end = Math.min(buffer.length+15, first+block);
+        const from = Math.max(first-15,0), to = Math.min(end+16,buffer.length);
+        if (from > first-15 || to < end+16) scratch.fill(0);
+        scratch.set(data.subarray(from,to), from-first+15);
+        peak = peakBlock(scratch, end-first, peak);
+        yield;
+      }
+    }
+    const truePeak = peak ? 20*Math.log10(peak) : null;
+    return includeSpectrum ? {truePeak,spectrum:yield* spectrum(buffer)} : {truePeak};
+  }
+
+  function mastering(buffer) {
+    const scanMix = scan(buffer,true);
+    let result;
+    do { result = scanMix.next(); } while (!result.done);
+    return result.value;
+  }
+
+  // Long renders can yield to the editor without copying an entire song
+  // into a second execution context. A closed panel can abandon its scan.
+  async function masteringAsync(buffer, live = () => true, includeSpectrum = true) {
+    const scanMix = scan(buffer,includeSpectrum);
+    let last = performance.now();
+    while (live()) {
+      const result = scanMix.next();
+      if (result.done) return result.value;
+      if (performance.now()-last >= 18) {
+        await new Promise(resolve => setTimeout(resolve,0));
+        last = performance.now();
+      }
+    }
+    return null;
+  }
+
+  window.KFMeter = Object.freeze({loudness, bands, mastering, masteringAsync});
 })();

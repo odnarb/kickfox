@@ -1,6 +1,10 @@
 @echo off
 setlocal
 title Kickfox Studio
+if exist "%~dp0.venv\Scripts\pythonw.exe" if not defined KICKFOX_CONSOLE (
+    start "" "%~dp0.venv\Scripts\pythonw.exe" -I -B "%~dp0bridge.py" --windowed
+    if not errorlevel 1 exit /b 0
+)
 if exist "%~dp0.venv\Scripts\python.exe" (
     "%~dp0.venv\Scripts\python.exe" -I -B "%~dp0bridge.py"
     goto end
