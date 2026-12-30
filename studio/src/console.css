@@ -30,84 +30,107 @@
 #linkHealth{font-size:13px;color:var(--muted)}#events>div{display:flex;justify-content:space-between;margin:4px 0;color:var(--aqua);font-size:13px}
 #events{margin-bottom:16px}
 #studioTag{font-size:11px}
-/* Channel bank. Each fader and EQ view writes through the same editor transaction. */
+/* The channel bank alone scrolls horizontally. Master and inspector stay pinned. */
 #app[data-view=mix] #desk{grid-template-rows:var(--toolbar) minmax(0,1fr)}
 #console{display:flex;min-height:0;min-width:0;overflow:auto;align-items:stretch}
 #console>.blank{width:100%}
 #console .mini,#mixerActions .mini{font-size:12px}
-.bankWrap{flex:1 0 45%;min-width:295px;min-height:435px;display:flex;overflow:hidden}
-.channelBank{flex:1;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity}
-.strip{flex:1 0 124px;min-width:0;display:flex;flex-direction:column;align-items:center;border-right:1px solid var(--outline);background:var(--shade);padding:15px 11px 19px;scroll-snap-align:start}
-.strip.lit{background:color-mix(in srgb,var(--tone) 5%,var(--shade))}
-.strip.bus{flex:0 0 clamp(125px,11vw,192px);background:var(--panel)}
-.strip .stripSelect,.busHeader{width:100%;justify-content:center;display:flex;align-items:center;height:36px;gap:7px;font-size:14px;font-weight:700;border-radius:7px;padding-inline:10px;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,var(--shade));white-space:nowrap}
-.strip .stripSelect small{font:12px var(--mono);color:var(--tone)}
+#mixerActions .bankCount{font-size:13px;white-space:nowrap;margin-right:6px}
+.channelToggle{gap:6px}
+.bankWrap{flex:1;min-width:290px;min-height:448px;display:grid;grid-template-columns:minmax(0,1fr) clamp(113px,20%,208px);grid-template-rows:minmax(0,1fr) auto}
+.channelBank{display:flex;overflow-x:auto;overscroll-behavior:contain;scroll-snap-type:x proximity}
+.bankNav{grid-column:1/-1;background:var(--shade);display:flex;align-items:center;justify-content:center;gap:16px;border-top:1px solid var(--outline);height:35px}
+.bankNav button{height:28px;border:1px solid var(--outline)}
+.bankNav span{font:12px var(--mono);color:var(--secondary)}
+.strip{--texture:var(--shade);flex:1 0 126px;min-width:0;display:flex;flex-direction:column;align-items:center;border-top:3px solid var(--tone);border-right:1px solid var(--outline);background:var(--texture);padding:17px 9px 22px;scroll-snap-align:start}
+.strip.lit{--texture:color-mix(in srgb,var(--tone) 6%,#1a1f23)}
+.strip.bus{--texture:#1f252d}
+.strip .stripSelect,.busHeader{width:100%;justify-content:center;display:flex;align-items:center;height:36px;gap:8px;font-size:16px;font-weight:700;border-radius:5px;padding-inline:6px;color:var(--tone);white-space:nowrap}
+.strip .stripSelect[aria-pressed=true]:not(:hover){background:none}
+.strip .stripSelect small{font:12px var(--mono)}
 .strip .stripSelect b{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.strip .stripSelect[aria-pressed=true]{outline:1px solid var(--tone);background:color-mix(in srgb,var(--tone) 14%,var(--shade))}
-.strip .switches,.guard{display:flex;align-items:center;gap:8px;margin-top:14px;height:32px}
-.strip .switches button{width:35px;height:29px}
-.guard label{margin:0;font-size:12px;cursor:pointer}.guard input{width:15px;height:15px}
-.trimSpace{height:123px;display:flex;justify-content:center;align-items:center}
+.strip .switches,.guard{display:flex;align-items:center;gap:6px;margin-top:14px;height:29px}
+.strip .switches button{width:34px;height:28px}
+.guard label{margin:0;font-size:13px;cursor:pointer;min-height:24px;display:flex;align-items:center}
+.guard input{width:17px;height:17px;margin:2px;accent-color:var(--aqua);cursor:pointer}
+.trimSpace{height:107px;display:flex;justify-content:center;align-items:center}
 .trimSpace .knob{--size:48px}
-.trimSpace .dial{margin:0}
-.stereoStatus{display:grid;justify-items:center;gap:8px;color:var(--muted)}
-.channelPeak,.faderLabel{font:13px var(--mono);white-space:nowrap}
-.channelPeak{margin:1px 0 8px 63px;color:var(--muted);font-size:11px}
-.faderLabel{background:var(--shade);border:1px solid var(--outline);padding:6px 10px;border-radius:5px;color:var(--tone);margin-top:18px}
-.faderArea{display:flex;position:relative;gap:10px;flex:1;min-height:128px;margin-block:8px}
-.scale{position:relative;width:26px}.scale span{position:absolute;right:0;transform:translateY(-50%);color:var(--muted);font:11px var(--mono)}
-.fader{position:relative;width:35px;display:flex;justify-content:center;align-items:center}
-.fader:before{content:'';pointer-events:none;position:absolute;inset:0 2px;background:repeating-linear-gradient(to bottom,#46526b 0 1px,transparent 1px calc(100% / 24));border-bottom:1px solid #46526b}
-.fader:after{content:'';width:5px;border-radius:3px;background:#060c19;border:1px solid #2c3a53;position:absolute;top:-4px;bottom:-4px;left:14px;pointer-events:none}
-.fader input[type=range]{appearance:none;writing-mode:vertical-lr;direction:rtl;background:none;width:35px;height:calc(100% + 40px);position:absolute;z-index:1;margin:0;cursor:ns-resize}
-.fader input[type=range]::-webkit-slider-thumb{appearance:none;width:32px;height:40px;border-radius:5px;border:1px solid #8b9bb3;box-shadow:0 4px 7px #070d1c;background:linear-gradient(#7b8aa1,#465873 11%,#26354e 42%,var(--tone) 44% 53%,#24344f 55%,#415573 93%,#1f3048)}
+.trimSpace .dial{margin:0;gap:9px}
+.trimSpace .dial span{display:none}
+.trimSpace .dial output,.stereoStatus small{font:13px var(--mono);color:var(--secondary)}
+.stereoStatus{display:grid;justify-items:center;gap:14px;color:var(--secondary);padding-top:15px}
+.channelPeak,.faderLabel{font:15px var(--mono);white-space:nowrap}
+.channelPeak{margin:0 0 15px;color:var(--muted);font-size:11px}
+.channelPeak.hot,.channelPeak:not([data-status=""]){color:#ffac87}
+.faderLabel{margin-top:25px;color:var(--tone)}
+.faderArea{display:grid;grid-template-columns:33px 36px 23px;position:relative;column-gap:clamp(6px,1.1vw,19px);flex:1;min-height:143px;margin-block:8px}
+.scale{position:relative}
+.scale span{position:absolute;right:0;transform:translateY(-50%);color:var(--muted);font:12px var(--mono)}
+.scale span:after{content:"";display:inline-block;width:5px;height:1px;margin:0 0 3px 4px;background:#71808f}
+.scale span:nth-child(3){color:var(--ink)}
+.fader{position:relative;display:flex;justify-content:center;align-items:center}
+.fader:before{content:'';width:4px;background:#070a0d;position:absolute;inset-block:0;pointer-events:none}
+.fader:after{content:'';width:100%;height:1px;background:#7b8896;position:absolute;top:calc(100% / 6);pointer-events:none}
+.fader input[type=range]{--thumb:50px;appearance:none;writing-mode:vertical-lr;direction:rtl;background:none;width:36px;height:calc(100% + var(--thumb));position:absolute;z-index:1;margin:0;cursor:ns-resize;touch-action:none}
+.fader input[type=range]::-webkit-slider-thumb{appearance:none;width:36px;height:var(--thumb);border-radius:5px;border:1px solid #65707e;box-shadow:0 5px 8px #06090d92;background:linear-gradient(#707b88,#44505e 11%,#202934 48%,var(--tone) 48% 52%,#26303c 52%,#43505d 83%,#222a34)}
 .fader input[type=range]:disabled{opacity:.75}
-.VU{display:flex;gap:3px;min-width:15px;justify-content:center}
-.VU div{width:10px;position:relative;background:var(--outline);overflow:hidden;border-radius:2px}
-.VU i{position:absolute;bottom:0;width:100%;height:100%;background:linear-gradient(to top,#48c3a4,#72e5ca 68%,#f9c363 79%,#ff7962 83.33%);clip-path:inset(100% 0 0);transition:clip-path .07s linear}
-.VU div:after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(transparent 0 4px,var(--shade) 4px 6px)}
-.rack{min-width:320px;flex:0 0 min(49%,625px);display:flex;flex-direction:column;overflow:auto;background:var(--shade)}
-.rackTitle{flex:none;display:flex;align-items:center;gap:10px;padding:0 20px;height:62px;border-bottom:1px solid var(--outline);color:var(--tone)}
-.rackTitle h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rackSection{flex:1;display:flex;flex-direction:column;gap:15px;padding:18px 23px}
-.rack h3{font-size:15px}
-.plotLabel{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
-.plotLabel:before{content:'';background:var(--tone);opacity:.5;border-radius:2px;height:9px;width:9px}
-.response{background:var(--inset);min-height:122px;flex:1;max-height:350px;border:1px solid var(--outline);border-radius:9px;overflow:hidden;position:relative}
-#curve{position:absolute;inset:0;width:100%;height:100%}
-.rackDials,.rackFloor{display:flex;align-items:center;justify-content:space-evenly}
-.rackDials .dial,.rackFloor .dial{margin:0;gap:9px;width:auto}
-.rackDials .dial span{white-space:nowrap}
-.rackFloor{border-top:1px solid var(--outline);min-height:160px;gap:1px;background:var(--outline)}
-.rackFloor>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:11px;padding:17px 9px;background:var(--panel)}
-.rackFloor small{font-size:11.5px}
-.rackFloor .dial span{display:none}
+.VU{display:flex;gap:4px;justify-content:center}
+.VU div{width:8px;position:relative;background:#353d47;overflow:hidden}
+.VU i{position:absolute;inset:0;background:linear-gradient(to top,#48c3a4,#72e5ca 68%,#f9c363 79%,#ff7962 83.33%);clip-path:inset(100% 0 0)}
+.VU div:after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(transparent 0 4px,var(--texture) 4px 6px)}
+.rack{min-width:308px;flex:0 0 min(40.4%,720px);display:flex;flex-direction:column;overflow:auto;background:var(--panel);padding:0 clamp(16px,1.8vw,28px)}
+#console.collapsed .rack{display:none}
+.rackTitle{flex:none;display:flex;align-items:center;gap:10px;min-height:75px;border-bottom:1px solid var(--outline)}
+.rackTitle h2{font-size:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tone)}
+.rackTitle small{font-size:13px;font-weight:600;white-space:nowrap}
+.rackTitle .line{height:34px;color:var(--secondary);padding:0 12px}
+.rackSection{flex:1;display:flex;flex-direction:column;gap:17px;padding:12px 0 22px}
+.rackSection button{font-size:12px;gap:6px;height:28px;padding:0 8px}
+.rackSection .flatEQ{border:1px solid var(--outline);color:var(--secondary)}
+.rackSection .plotLabel[aria-pressed=true]{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--shade))}
+.response{background:var(--inset);min-height:125px;flex:1;border:1px solid var(--outline);border-radius:6px;overflow:hidden;position:relative}
+#curve{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.rackDials{display:flex;gap:clamp(12px,2vw,30px)}
+.rackField{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:2px;margin:0;color:var(--ink);font:14px/1.4 var(--face)}
+.rackField small{font-size:13px}
+.rackField output{margin-top:8px;font:16px var(--mono);color:var(--tone)}
+.rackField input[type=range]{order:1;height:26px;margin:3px 0 0;accent-color:var(--tone);cursor:ew-resize;touch-action:none}
+.rackFloor{border-top:1px solid var(--outline);padding:16px 0 34px}
+.rackFloor h3{margin-bottom:20px}
 @media(max-height:820px){
  .asideMain h3{font-size:16px;margin-top:13px}.asideMain h4{margin:12px 0 4px}.asideMain p{margin-bottom:10px}.asideMain .switch button{height:27px}
  .suggest{height:31px}.seamHint{margin-top:9px;padding-block:6px;min-height:48px}.seamHint small{font-size:11px}
- .trimSpace{height:97px}.strip{padding:12px 9px}.strip .switches,.guard{margin-top:9px}.trimSpace .knob{--size:44px}
- .rackTitle{height:46px}.rackSection{padding:12px 15px;gap:12px}.rackFloor{min-height:126px}.rackFloor>div{padding:10px 5px;gap:7px}.rackDials .dial{gap:7px}
  .change{padding:6px 0}.trackGroup{padding-top:9px}.decision{padding:5px 15px 10px}
+ .trimSpace{height:90px}.strip{padding:10px 7px 15px}.strip .switches,.guard{margin-top:8px}.trimSpace .knob{--size:42px}
+ .channelPeak{margin-bottom:11px}.faderLabel{margin-top:17px}
+ .fader input[type=range]{--thumb:40px}
+ .rackTitle{min-height:50px}.rackSection{padding:9px 0 12px;gap:10px}
+ .rackFloor{padding:10px 0 15px}.rackFloor h3{margin-bottom:9px}
+ .rackField output{margin-top:4px;font-size:14px}
 }
-@container (max-width:1390px){
- .strip{flex-basis:116px;padding-inline:6px}
- .strip.bus{flex-basis:126px}
- .strip .stripSelect{padding-inline:5px;font-size:13px}
- .rack{flex-basis:43%}
-}
-@container (max-width:1220px){
- .strip{flex-basis:108px}
- .strip.bus{flex-basis:112px}
- .guard{gap:4px}.guard label{font-size:11px}
- .rack{min-width:308px;flex-basis:37%}
- .rackSection{padding:12px}
- .rackDials .dial span{font-size:11px}
+@container (max-width:1230px){
+ .strip{flex-basis:112px;padding-inline:5px}
+ .strip .stripSelect,.busHeader{padding-inline:4px;font-size:14px}
+ .faderArea{column-gap:7px}
+ .rack{flex-basis:37%;padding:0 15px}
+ .rackDials{gap:14px}
+ .rackTitle small{font-size:12px}
 }
 @container (max-width:1090px){
  #app:not(.hiddenPanel) .rack{display:none}
+ .rackTitle h2{font-size:18px}
+ .rackTitle{gap:7px}
+ .rackTitle .line{padding-inline:8px}
+ .rackSection button{padding-inline:5px}
+ .rack .rackField output{font-size:14px}
+ .rackField span,.rackField small{font-size:12px}
+ .strip{flex-basis:101px;padding-inline:3px}
+ .faderArea{grid-template-columns:30px 36px 20px;column-gap:3px}
+ .scale span{font-size:11px}
+ #mixerActions .bankCount{display:none}
 }
-@container (max-width:760px){
- .strip{flex-basis:124px}
+@container (max-width:770px){
+ #mixerActions .channelToggle span{display:none}
+ .channelToggle{min-width:26px}
 }
-#curve{touch-action:none}
 .asideMain{padding-bottom:3px}

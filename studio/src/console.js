@@ -29,63 +29,140 @@ function updateWorkspace(){
   $('#console').hidden=$('#mixerActions').hidden=!mixer
   if(mixer){
     $('#inspect').replaceChildren();$('#timeline').replaceChildren()
-    $('#mixerActions').innerHTML=btn('soloClear','','Clear solos','mini','Clear all solos',frozen()||!mix.tracks.some(t=>t.solo)?'disabled':'')+btn('allUnmute','','Unmute all','mini','Unmute all',frozen()||!mix.tracks.some(t=>t.mute)?'disabled':'')+btn('addTrack','plus','Add track','mini','Add track',frozen()?'disabled':'')
-  }else $('#console').replaceChildren()
+    const n=audible().tracks.length
+    $('#mixerActions').innerHTML='<small class="bankCount">'+n+' track'+(n===1?'':'s')+' + master</small>'+
+      '<button type="button" class="channelToggle mini" aria-pressed="false" title="Show or hide channel processing" '+(n?'':'disabled')+'>'+icon('sliders-horizontal',16)+'<span>Channel</span></button>'+
+      btn('soloClear','','Clear solos','mini','Clear all solos',frozen()||!mix.tracks.some(t=>t.solo)?'disabled':'')+btn('allUnmute','','Unmute all','mini','Unmute all',frozen()||!mix.tracks.some(t=>t.mute)?'disabled':'')+btn('addTrack','plus','Add track','mini','Add track',frozen()?'disabled':'')
+  }else {meterNodes=[];$('#console').replaceChildren()}
 }
 function selectMixer(k){
   mixerTrack=k
   if(!frozen()){selection=k;drawAside()}
+  viewport().rackHidden=false
+  $('#console').classList.remove('collapsed')
+  // At compact widths the assistant and the processor share the same space.
   if(!$('.rack')?.clientWidth)$('#app').classList.add('hiddenPanel')
   drawConsole()
 }
-function strip(track,i,locked){
-  const master=!track,fieldName=master?'master':'gain',dbValue=master?audible().master:track.gain
-  const title=master?'Master':track.name,tone=master?'var(--fire)':trackColor(track),key=master?'master':track.id
+$('#mixerActions').addEventListener('click',e=>{
+  if(!e.target.closest('.channelToggle'))return
+  if(!$('.rack')?.clientWidth)return selectMixer(mixerTrack)
+  viewport().rackHidden=true
+  $('#console').classList.add('collapsed')
+  mixerLayout()
+})
+function strip(track,i,locked,solo){
+  const master=!track,field=master?'master':'gain',gain=master?audible().master:track.gain
+  const title=master?'Master':track.name,tone=master?'var(--ink)':trackColor(track),key=master?'master':track.id
+  const status=master?'':track.mute?'Muted':solo&&!track.solo?'Solo off':''
   const parts=master?
-    '<div class="busHeader">'+icon('headphones',18)+'<b>Master</b></div><div class="guard"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">Peak guard</label></div>':
+    '<div class="busHeader">'+icon('headphones',17)+'<b>Master</b></div><div class="guard" title="Soft clip · −1 dBFS ceiling"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">Guard</label></div>':
     '<button class="stripSelect" data-act="openChannel" aria-pressed="'+(mixerTrack===key)+'" title="Edit '+esc(title)+'"><small>'+z(i+1)+'</small><b>'+esc(title)+'</b></button>'+
     '<div class="row switches">'+btn('mute','','M','',track.mute?'Unmute '+title:'Mute '+title,'aria-pressed="'+track.mute+'" '+locked)+btn('solo','','S','',track.solo?'Unsolo '+title:'Solo '+title,'aria-pressed="'+track.solo+'" '+locked)+'</div>'
-  const scale=[12,6,0,-6,-12,-18,-24,-36,-48,-60].map(v=>'<span style="top:'+(12-v)*100/72+'%">'+(v>0?'+':'')+v+'</span>').join('')
-  return '<section class="strip '+(master?'bus':mixerTrack===key?'lit':'')+'" data-track="'+esc(key)+'" style="--tone:'+tone+'">'+parts+
-    '<div class="trimSpace">'+(master?'<div class="stereoStatus">'+icon('audio-lines',24)+'<small>Stereo</small></div>':dial('pan',track.pan,locked))+'</div>'+
-    '<div class="channelPeak" data-value="'+esc(key)+'">−∞</div>'+
-    '<div class="faderArea"><div class="scale">'+scale+'</div><div class="fader"><input type="range" orient="vertical" aria-orientation="vertical" min="-60" max="12" step=".1" data-param="'+fieldName+'" value="'+dbValue+'" aria-label="'+esc(title)+' gain" '+locked+'></div>'+
+  const [min,max,step]=bounds[field]
+  const scale=[12,6,0,-6,-12,-18,-24,-36,-48,-60].map(v=>'<span style="top:'+(max-v)*100/(max-min)+'%">'+(v>0?'+':'')+v+'</span>').join('')
+  return '<section class="strip '+(master?'bus':mixerTrack===key?'lit':'')+'" data-track="'+esc(key)+'" aria-label="'+esc(title)+'" style="--tone:'+tone+'">'+parts+
+    '<div class="trimSpace">'+(master?'<div class="stereoStatus">'+icon('audio-lines',26)+'<small>Stereo</small></div>':dial('pan',track.pan,locked))+'</div>'+
+    '<div class="channelPeak" data-status="'+status+'" title="Peak · dBFS">'+(status||'−∞ dBFS')+'</div>'+
+    '<div class="faderArea"><div class="scale" aria-hidden="true">'+scale+'</div><div class="fader"><input type="range" orient="vertical" aria-orientation="vertical" min="'+min+'" max="'+max+'" step="'+step+'" data-param="'+field+'" value="'+gain+'" aria-valuetext="'+pretty(field,gain)+'" aria-label="'+esc(title)+' gain" '+locked+'></div>'+
     '<div class="VU"><div><i></i></div>'+(master?'<div><i></i></div>':'')+'</div></div>'+
-    '<output class="faderLabel">'+pretty(fieldName,dbValue)+'</output></section>'
+    '<output class="faderLabel">'+pretty(field,gain)+'</output></section>'
 }
+function processor(track,index,locked){
+  function slider(key,title,detail=''){
+    const [min,max,step]=bounds[key],val=track[key],formatted=pretty(key,val)
+    return '<label class="rackField"><span>'+title+'</span>'+(detail?'<small>'+detail+'</small>':'')+
+      '<input type="range" data-param="'+key+'" aria-label="'+esc(title+' '+detail).trim()+'" aria-valuetext="'+formatted+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" '+locked+'>'+
+      '<output>'+formatted+'</output></label>'
+  }
+  const bands=axes.map(([key,hz,name])=>slider(key,name,hz>=1000?hz/1000+' kHz':hz+' Hz')).join('')
+  return '<div class="rack" data-track="'+esc(track.id)+'" style="--tone:'+trackColor(track)+'">'+
+    '<div class="rackTitle"><h2 title="'+esc(track.name)+'">'+esc(track.name)+'</h2><small>/ &nbsp;Channel '+z(index+1)+'</small><div class="grow"></div>'+
+    btn('resetChannel','rotate-ccw','Reset','line','Reset EQ, compression and room',locked)+'</div>'+
+    '<div class="rackSection"><div class="row"><h3>Equalizer</h3><div class="grow"></div>'+
+    '<button class="plotLabel" type="button" title="Show relative source energy behind the EQ curve" aria-pressed="'+!!viewport().spectrum+'">'+icon('chart-no-axes-combined',15)+'Spectrum</button>'+
+    '<button class="flatEQ" title="Set all three EQ bands to 0 dB" type="button" '+locked+'>Flat EQ</button></div>'+
+    '<div class="response"><canvas id="curve" aria-label="EQ gain in decibels at 150 Hz, 1 kHz and 6 kHz" role="img"></canvas></div>'+
+    '<div class="rackDials">'+bands+'</div></div>'+
+    '<div class="rackFloor"><h3>Dynamics &amp; space</h3><div class="rackDials">'+slider('compress','Compression')+slider('space','Room')+'</div></div></div>'
+}
+$('#console').addEventListener('click',e=>{
+  const toggle=e.target.closest('.plotLabel')
+  if(toggle){
+    viewport().spectrum=!viewport().spectrum
+    toggle.setAttribute('aria-pressed',viewport().spectrum)
+    drawCurve(audible().tracks.find(t=>t.id===mixerTrack))
+  }
+  if(!frozen()&&e.target.closest('.flatEQ')){
+    edit('flatten EQ',m=>Object.assign(m.tracks.find(t=>t.id===mixerTrack),{low:0,mid:0,high:0}))
+    $('.flatEQ')?.focus({preventScroll:true})
+  }
+})
+let meterNodes=[]
 function drawConsole(){
   const el=$('#console'),m=audible(),locked=frozen()?'disabled':''
+  meterNodes=[]
   if(!m.tracks.length){el.innerHTML='<div class="blank">'+icon('sliders-vertical',36)+'<h2>No channels yet</h2>'+btn('import','plus','Import audio','line')+'</div>';return}
   if(!m.tracks.find(t=>t.id===mixerTrack))mixerTrack=m.tracks.find(t=>t.id===selection)?.id||m.tracks[0].id
-  let track=m.tracks.find(t=>t.id===mixerTrack)
+  const focused=document.activeElement?.closest('.channelBank .strip')?.dataset.track
+  const index=m.tracks.findIndex(t=>t.id===mixerTrack),solo=m.tracks.some(t=>t.solo)
   const last=$('.channelBank')?.scrollLeft??viewport().bank,ys=$('.rack')?.scrollTop??viewport().rack
-  el.innerHTML='<div class="bankWrap"><div class="channelBank">'+m.tracks.map((t,i)=>strip(t,i,locked)).join('')+'</div>'+strip(null,-1,locked)+'</div>'+
-    '<div class="rack" data-track="'+esc(track.id)+'" style="--tone:'+trackColor(track)+'">'+
-    '<div class="rackTitle">'+icon('audio-lines',19)+'<h2>'+esc(track.name)+'</h2><div class="grow"></div>'+btn('resetChannel','rotate-ccw','Reset','mini','Reset channel processing',locked)+'</div>'+
-    '<div class="rackSection toneSection"><div class="row"><h3>Equalizer</h3><div class="grow"></div><small class="plotLabel">Source spectrum</small></div>'+
-    '<div class="response"><canvas id="curve" aria-label="Estimated source spectrum and EQ gain at 150 Hz, 1 kHz and 6 kHz" role="img"></canvas></div>'+
-    '<div class="rackDials">'+axes.map(([key,hz,name])=>dial(key,track[key],locked).replace('>'+name+'</span>','>'+name+' · '+(hz>=1000?hz/1000+' kHz':hz+' Hz')+'</span>')).join('')+'</div></div>'+
-    '<div class="rackFloor"><div><h3>Dynamics</h3>'+dial('compress',track.compress,locked)+'<small>Linked stereo</small></div><div><h3>Space</h3>'+dial('space',track.space,locked)+'<small>Short room</small></div></div></div>'
-  $('.channelBank').scrollLeft=last;$('.rack').scrollTop=ys
-  revealStrip()
-  drawCurve(track)
+  el.classList.toggle('collapsed',!!viewport().rackHidden)
+  el.innerHTML='<div class="bankWrap"><div class="channelBank">'+m.tracks.map((t,i)=>strip(t,i,locked,solo)).join('')+'</div>'+strip(null,-1,locked)+
+    '<div class="bankNav" hidden><button type="button" data-step="-1" aria-label="Previous channels">'+icon('arrow-left',16)+'</button><span></span>'+
+    '<button type="button" data-step="1" aria-label="Next channels">'+icon('arrow-right',16)+'</button></div></div>'+processor(m.tracks[index],index,locked)
+  const bank=$('.channelBank')
+  bank.scrollLeft=last;$('.rack').scrollTop=ys
+  bank.onscroll=updateBank
+  $('.bankNav').onclick=e=>{
+    const b=e.target.closest('button')
+    if(b)bank.scrollLeft+=Number(b.dataset.step)*bank.clientWidth
+  }
+  meterNodes=$$('#console .strip').map(s=>({key:s.dataset.track,bus:s.classList.contains('bus'),info:s.querySelector('.channelPeak'),bars:s.querySelectorAll('.VU i')}))
+  mixerLayout(focused)
 }
-function revealStrip(){
-  const bank=$('.channelBank'),strip=$('.channelBank .lit')
+function updateBank(){
+  const bank=$('.channelBank'),nav=$('.bankNav')
+  if(!bank||!nav)return
+  const end=bank.scrollWidth-bank.clientWidth
+  nav.hidden=end<=1
+  if(nav.hidden)return
+  const width=bank.firstElementChild.getBoundingClientRect().width
+  const a=Math.floor((bank.scrollLeft+1)/width)+1,b=Math.ceil((bank.scrollLeft+bank.clientWidth-1)/width)
+  nav.querySelector('span').textContent='Channels '+a+'–'+b+' of '+bank.childElementCount
+  nav.firstElementChild.disabled=bank.scrollLeft<1
+  nav.lastElementChild.disabled=bank.scrollLeft>=end-1
+}
+function mixerLayout(focused){
+  // A keyboard edit to a visible off-selection strip must not move it out of view.
+  const bank=$('.channelBank')
+  const strip=(focused&&bank?.querySelector('[data-track="'+CSS.escape(focused)+'"]'))||$('.channelBank .lit')
   if(!bank||!strip)return
+  $('.channelToggle')?.setAttribute('aria-pressed',!!$('.rack')?.clientWidth)
   const row=bank.getBoundingClientRect(),box=strip.getBoundingClientRect()
   if(box.left<row.left)bank.scrollLeft+=box.left-row.left
   else if(box.right>row.right)bank.scrollLeft+=box.right-row.right
+  updateBank()
+  drawCurve(audible().tracks.find(t=>t.id===mixerTrack))
 }
-function animateConsole(peaks,now){
-  for(const strip of $$('#console .strip')){
-    const key=strip.dataset.track,master=key==='master'
-    const vals=master?[peaks.left,peaks.right]:[peaks.tracks[key]||0]
-    const level=20*Math.log10(Math.max(...vals,1e-6))
-    const info=strip.querySelector('.channelPeak')
-    info.textContent=level<=-90?'−∞':level>0?'CLIP':level.toFixed(1)
-    info.classList.toggle('hot',level>0)
-    strip.querySelectorAll('.VU i').forEach((e,i)=>e.style.clipPath='inset('+(100-clamp((db(vals[i])+60)/72,0,1)*100)+'% 0 0)')
+function animateConsole(peaks){
+  // Use the JUCE amplitudes and the same linear dB scale as the fader.
+  for(const {key,bus,info,bars} of meterNodes){
+    const [min,max]=bounds[bus?'master':'gain']
+    const left=bus?peaks.left:peaks.tracks[key]||0
+    const peak=db(bus?Math.max(left,peaks.right):left)
+    const label=info.dataset.status||(peak<=-90?'−∞ dBFS':peak>0?'CLIP':peak.toFixed(1)+' dBFS')
+    if(info.textContent!==label){
+      info.textContent=label
+      info.classList.toggle('hot',peak>0)
+    }
+    bars.forEach((bar,i)=>{
+      const amount=clamp((db(i?peaks.right:left)-min)/(max-min),0,1)
+      const inset=Math.round((1-amount)*1000)/10
+      if(bar.inset===inset)return
+      bar.inset=inset
+      bar.style.clipPath='inset('+inset+'% 0 0)'
+    })
   }
 }
 // A local, deterministic 4096-point spectrum averaged across 12 Hann windows.
@@ -145,26 +222,34 @@ function drawCurve(t){
     amp.forEach((v,j)=>g[j]+=db(v))
   }
   function rule(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
-  ctx.strokeStyle='#253249';ctx.fillStyle='#96a8c8';ctx.font='10px monospace'
+  ctx.fillStyle='#b1bdc9';ctx.font='11px Consolas,monospace'
   for(let a of [12,6,0,-6,-12]){
+    ctx.strokeStyle=a===0?'#566371':'#2d373f'
     ctx.textAlign='right';ctx.fillText((a>0?'+':'')+a,22,y(a)+3);rule(28,y(a),w-15,y(a))
   }
+  ctx.strokeStyle='#2d373f'
   for(let f of [20,50,100,200,500,1000,2000,5000,10000,20000]){
     if(w<400&&[50,200,2000,10000].includes(f))continue
     ctx.textAlign='center';ctx.fillText(f<1000?f:f/1000+'k',x(f),h-7);rule(x(f),y(12),x(f),y(-12))
   }
-  const data=spectrum(t),tone=trackColor(t)
-  ctx.beginPath();ctx.moveTo(28,y(-12))
-  data.forEach((v,i)=>ctx.lineTo(x(20*1000**(i/(data.length-1))),y(-12+v*21)))
-  ctx.lineTo(w-15,y(-12));ctx.fillStyle=tone+'30';ctx.fill()
+  const tone=trackColor(t)
+  if(viewport().spectrum){
+    const data=spectrum(t)
+    ctx.beginPath();ctx.moveTo(28,y(-12))
+    data.forEach((v,i)=>ctx.lineTo(x(20*1000**(i/(data.length-1))),y(-12+v*21)))
+    ctx.lineTo(w-15,y(-12));ctx.fillStyle='#aab6c435';ctx.fill()
+  }
+  const fill=ctx.createLinearGradient(0,y(12),0,y(-12))
+  fill.addColorStop(0,tone+'66');fill.addColorStop(1,tone+'04')
   ctx.beginPath();ctx.lineWidth=2;ctx.strokeStyle=tone
   for(let i=0;i<=n;i++)ctx.lineTo(x(freq[i]),y(g[i]))
   ctx.stroke()
+  ctx.lineTo(w-15,y(-12));ctx.lineTo(28,y(-12));ctx.fillStyle=fill;ctx.fill()
   canvas.anchors=[]
   axes.forEach(([k,f],j)=>{
     const xx=x(f),yy=y(g[Math.round(n*Math.log10(f/20)/3)])
     canvas.anchors.push({x:xx,y:yy,key:k,ratio:k==='mid'?1:.5})
-    ctx.beginPath();ctx.arc(xx,yy,5,0,Math.PI*2);ctx.fillStyle='#0c1428';ctx.fill();ctx.stroke()
+    ctx.beginPath();ctx.arc(xx,yy,5,0,Math.PI*2);ctx.fillStyle='#101418';ctx.fill();ctx.stroke()
   })
 }
 function drawOverview(){
@@ -188,7 +273,7 @@ function drawOverview(){
   }
 }
 $('#scrub').oninput=e=>seek(Number(e.target.value))
-new ResizeObserver(()=>{if(ready){drawOverview();if(workspace==='mix'){revealStrip();drawCurve(audible().tracks.find(t=>t.id===mixerTrack))}}}).observe($('#desk'))
+new ResizeObserver(()=>{if(ready){drawOverview();if(workspace==='mix')mixerLayout()}}).observe($('#desk'))
 function overlapPair(){
   const pairs=[]
   for(const a of mix.tracks)for(const b of mix.tracks)if(a.start<b.start&&end(a)>b.start&&end(a)<end(b))pairs.push({a,b,len:end(a)-b.start})

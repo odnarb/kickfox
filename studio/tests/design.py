@@ -12,7 +12,8 @@ from playwright.sync_api import expect, sync_playwright
 
 APP = Path(os.environ['KF_TEST_PAGE'])
 # CSS viewport and emulated device scale, independent of Windows display settings.
-SIZES = ((1440, 900, 1), (1280, 720, 1), (1920, 1080, 1), (860, 760, 1),
+SIZES = ((1440, 900, 1), (1280, 720, 1), (1920, 1080, 1), (1600, 1000, 1),
+         (1366, 768, 1), (1024, 768, 1), (860, 760, 1),
          (860, 720, 1), (1440, 900, 1.25), (1280, 720, 1.5))
 ARRANGE = '#workspaceModes [data-act=workspace][data-view=arrange]'
 MIX = '#workspaceModes [data-act=workspace][data-view=mix]'
@@ -235,7 +236,8 @@ def review(page):
     assert js('mix') == initial
 
 
-def large_session(page):
+def mixer(page):
+    """Four channels fit beside a pinned master at both compact and desktop sizes."""
     loc = page.locator
     js = page.evaluate
     js(Path(__file__).with_name('gallery_session.js').read_text(encoding='utf-8'))
@@ -244,11 +246,56 @@ def large_session(page):
     bank = loc('.channelBank')
     master = loc('.bus [data-param=master]')
     target(master)
+    assert bank.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), 'Four strips should fit beside Master'
+    expect(loc('.bankNav')).to_be_hidden()
+    for i in range(4):
+        target(bank.locator('[data-param=gain]').nth(i))
+    expect(bank.locator('.lit .stripSelect b')).to_have_text('Keys')
+    toggle = target(loc('.channelToggle'))
+    if not loc('.rack').is_visible():
+        toggle.click()
+        expect(loc('#aside')).to_be_hidden()
+    settle(page)
+    shell(page)
+    expect(loc('.rackTitle h2')).to_have_text('Keys')
+    expect(toggle).to_have_attribute('aria-pressed', 'true')
+    assert bank.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    assert loc('.rack').evaluate('e=>e.scrollHeight<=e.clientHeight+1')
+    assert js("""() => {
+        const y=$$('.strip .scale span:nth-child(3)').map(n=>n.getBoundingClientRect().y)
+        return y.length===5 && Math.max(...y)-Math.min(...y)<=1 &&
+               $('#curve').anchors.length===3 && $('#curve').width>0
+    }""")
+    for k in ('low','mid','high','compress','space'):
+        target(loc(f'.rack [data-param={k}]'))
     if page.viewport_size['width'] == 1280:
-        assert bank.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), 'Four strips should fit beside Master'
-        for i in range(4):
-            target(bank.locator('[data-param=gain]').nth(i))
+        before = js('mix')
+        target(loc('.plotLabel')).click()
+        expect(loc('.plotLabel')).to_have_attribute('aria-pressed', 'true')
+        assert js('mix') == before
+        loc('.rack [data-param=low]').press('ArrowRight')
+        assert js('mix.tracks[2].low') == -2.9
+        expect(loc('.rack [data-param=low]')).to_be_focused()
+        target(loc('.flatEQ')).click()
+        assert js('mix.tracks[2]') == dict(before['tracks'][2], low=0, mid=0, high=0)
+        target(loc('header [data-act=undo]')).click()
+        target(loc('header [data-act=undo]')).click()
+        assert js('mix') == before
+    toggle.click()
+    expect(loc('.rack')).to_be_hidden()
+    target(master)
+    target(bank.locator('.lit .stripSelect')).click()
+    expect(loc('.rack')).to_be_visible()
+    if not loc('#aside').is_visible():
+        target(loc('#connect')).click()
     target(loc(ARRANGE)).click()
+
+
+def large_session(page):
+    loc = page.locator
+    js = page.evaluate
+    bank = loc('.channelBank')
+    master = loc('.bus [data-param=master]')
     # Reuse short slices of the four synthetic buffers to keep rendering inexpensive.
     js("""() => {
         const tracks = Array.from({length:32},(_,i)=>({
@@ -259,6 +306,7 @@ def large_session(page):
         validate(data.mix,media);
         install(data,media);
     }""")
+    settle(page)
     last = loc('.lane .name').last
     last.scroll_into_view_if_needed()
     target(last).click()
@@ -272,9 +320,16 @@ def large_session(page):
     expect(bank.locator('.lit')).to_have_attribute('data-track', selected)
     assert bank.evaluate('e=>e.scrollLeft') > 0
     pinned = master.bounding_box()
+    expect(loc('.bankNav')).to_be_visible()
+    target(loc('.bankNav [data-step="-1"]')).click()
+    expect(loc('.bankNav [data-step="1"]')).to_be_enabled()
     bank.evaluate('e=>e.scrollLeft=0')
     settle(page)
     target(bank.locator('.stripSelect').first)
+    first_gain = bank.locator('[data-param=gain]').first
+    first_gain.press('ArrowUp')
+    expect(first_gain).to_be_focused()
+    target(first_gain)
     assert master.bounding_box() == pinned
     target(loc(ARRANGE)).click()
     settle(page)
@@ -321,6 +376,7 @@ def check(browser, width, height, scale):
         if height == 720 or scale > 1:
             handles(page)
         review(page)
+        mixer(page)
         if height == 720:
             large_session(page)
         assert not errors, errors
