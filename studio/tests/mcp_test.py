@@ -75,8 +75,8 @@ async def exercise(home, studio, client, sdk):
 
     await sdk.initialize()
     listed = (await sdk.list_tools()).tools
-    assert [t.name for t in listed] == ["get_session", "measure_mix", "measure_preview", "propose_mix"]
-    assert [t.annotations.readOnlyHint for t in listed] == [True, True, True, False]
+    assert [t.name for t in listed] == ["get_session", "measure_mix", "measure_preview", "measure_region", "measure_track", "compare_tracks", "propose_mix"]
+    assert [t.annotations.readOnlyHint for t in listed] == [True] * 6 + [False]
     assert [t.inputSchema for t in listed] == [t["inputSchema"] for t in TOOLS]
     assert not (await browser("status"))["enabled"]
     assert not bridge.PAIR_FILE.exists()
@@ -110,6 +110,13 @@ async def exercise(home, studio, client, sdk):
     assert await send("propose_mix", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":50}]}) == 400
     assert await send("measure_preview", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":-2}]}) == 400
     assert await send("measure_preview", {"revision":"r1","edits":[{"track":"t1","gain":50}]}) == 400
+    region = {"revision":"r1","start":17,"end":18}
+    for change in [{"start":True},{"start":-1},{"end":17},{"end":17.01},{"end":78},{"end":1201},
+                   {"track":"t1"},{"edits":[]},{"edits":[{"track":"t1","gain":55}]}]:
+        assert await send("measure_region", {**region,**change}) == 400
+    for track in ("master", "/tmp/path", 12):
+        assert await send("measure_track", {**region, "track":track}) == 400
+    assert await send("compare_tracks", {**region, "track":"t1","other":"t1"}) == 400
     assert (await sdk.call_tool("measure_mix", {})).isError
     assert (await sdk.call_tool("measure_preview", {"revision":"r1","edits":[]})).isError
     assert (await browser("status"))["lastSeen"] is None
@@ -118,6 +125,9 @@ async def exercise(home, studio, client, sdk):
     await call("measure_mix", {"revision":"r1"}, {"revision":"r1","sampleRate":48000,"lufs":-17.4})
     edit = {"revision":"r1","requestId":"test1","edits":[{"track":"t1","gain":-2},{"track":"master","limit":True}]}
     preview = {"revision":"r1", "edits":edit["edits"]}
+    await call("measure_region", region, {**region,"rms":-14.5})
+    await call("measure_track", {**region,"track":"t1","edits":edit["edits"]}, {**region,"rms":-15})
+    await call("compare_tracks", {**region,"track":"t1","other":"t2"}, {**region,"correlation":0})
     await call("measure_preview", preview, {**preview, "lufs":-18.1, "truePeak":-2.8, "spectrum":[{"hz":1000,"db":-23.45}]})
     await call("measure_preview", {**preview,"revision":"r0"}, error="STALE_REVISION")
     await call("propose_mix", edit, {"revision":"r1","requestId":"test1","status":"staged"})
@@ -160,7 +170,7 @@ async def run():
             finally:
                 studio.shutdown()
         assert not scoped.exists()
-    print("MCP stdio discovery, pairing, four tools, stale rejection, revocation and expiry passed.")
+    print("MCP stdio discovery, pairing, seven tools, stale rejection, revocation and expiry passed.")
 
 
 if __name__ == "__main__":

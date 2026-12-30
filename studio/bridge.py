@@ -276,7 +276,8 @@ def check_tool(tool, args):
         raise invalid
     if tool == "get_session" and not args:
         return
-    if tool not in ("measure_mix", "measure_preview", "propose_mix"):
+    regions = {"measure_region": (), "measure_track": ("track",), "compare_tracks": ("track", "other")}
+    if not isinstance(tool, str) or tool not in ("measure_mix", "measure_preview", "propose_mix", *regions):
         raise invalid
     if not isinstance(args.get("revision"), str) or not TOKEN_ID.fullmatch(args["revision"]):
         raise invalid
@@ -284,7 +285,23 @@ def check_tool(tool, args):
         if set(args) != {"revision"}:
             raise invalid
         return
-    if tool == "measure_preview":
+    if tool in regions:
+        ids = regions[tool]
+        keys = {"revision", "start", "end", *ids}
+        if set(args) not in (keys, keys | {"edits"}):
+            raise invalid
+        if any(type(args[k]) not in (int, float) or not 0 <= args[k] <= 1200.001 for k in ("start", "end")):
+            raise invalid
+        if not .1 - 1e-9 <= args["end"] - args["start"] <= 60 + 1e-9:
+            raise invalid
+        if any(not isinstance(args[k], str) or args[k] == "master" or
+               not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", args[k]) for k in ids):
+            raise invalid
+        if len(set(args[k] for k in ids)) != len(ids):
+            raise invalid
+        if "edits" not in args:
+            return
+    elif tool == "measure_preview":
         if set(args) != {"revision", "edits"}:
             raise invalid
     elif (set(args) != {"revision", "requestId", "edits"}

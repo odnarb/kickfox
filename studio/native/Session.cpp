@@ -39,7 +39,7 @@ Session parseSession(const var& request, const Sources& sources, bool offline) {
     Session s;
     s.mix.master = (float)number(mix["master"], -60, 12);
     s.mix.limit = flag(mix["limit"]);
-    // Both export and analysis always render unattenuated, full-length audio.
+    // Both export and analysis ignore listening compensation and playback loops.
     if (!offline) s.mix.monitor = (float)number(mix["monitor"], -160, 0);
     std::set<juce::String> ids;
     for (const auto& item : *tracks) {
@@ -79,5 +79,38 @@ Session parseSession(const var& request, const Sources& sources, bool offline) {
         require(s.loopStart < s.loopEnd && s.loopEnd <= s.end, "Loop outside song.");
     }
     return s;
+}
+
+RenderRange parseRenderRange(const var& request, int songFrames) {
+    require(songFrames >= 1 && songFrames <= maxFrames, "Invalid song length.");
+    if (!request.hasProperty("firstFrame") && !request.hasProperty("frameCount"))
+        return {0, songFrames};
+    // A single analysis window is capped at one minute plus filter context.
+    const int first = integer(request["firstFrame"], 0, songFrames - 1);
+    const int count = integer(request["frameCount"], 1, std::min(songFrames - first, 60 * rate + 32));
+    return {first, count};
+}
+
+bool renderRange(const Session& s, RenderRange range, float* left, float* right,
+                 const std::atomic<bool>& cancelled) {
+    require(left && right && s.end > 0 && s.end <= maxFrames && range.firstFrame >= 0 &&
+            range.frameCount > 0 && range.firstFrame <= s.end - range.frameCount,
+            "Invalid render range.");
+    if (cancelled.load()) return false;
+    Mixer mixer(s.mix);
+    // EQ, compression and room tails depend on the prefix. Advance the same
+    // mixer from frame zero without allocating or exporting the prefix.
+    constexpr int block = 4096;
+    float discardL[block], discardR[block];
+    for (int n = 0; n < range.firstFrame; n += block) {
+        if (cancelled.load()) return false;
+        mixer.process(discardL, discardR, std::min(block, range.firstFrame - n), n, nullptr);
+    }
+    for (int n = 0; n < range.frameCount; n += block) {
+        if (cancelled.load()) return false;
+        mixer.process(left + n, right + n, std::min(block, range.frameCount - n),
+                      range.firstFrame + n, nullptr);
+    }
+    return !cancelled.load();
 }
 }

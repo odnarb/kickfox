@@ -1,0 +1,33 @@
+name: Studio engine
+on:
+  push:
+    paths:
+      - 'studio/native/**'
+      - '.github/workflows/studio-engine.yml'
+  pull_request:
+    paths:
+      - 'studio/native/**'
+      - '.github/workflows/studio-engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Configure without desktop or devices
+        run: cmake -S studio/native -B .work/engine -DKICKFOX_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+      - name: Build portable engine and tests
+        run: cmake --build .work/engine --config Release --parallel 2
+      - name: Test mixer, transport, capture and offline renders
+        run: ctest --test-dir .work/engine -C Release --output-on-failure --no-tests=error

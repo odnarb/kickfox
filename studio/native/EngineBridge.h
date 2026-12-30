@@ -28,7 +28,7 @@ private:
     void transfer(const Block&, bool writable);
     void send(const juce::var&);
     void commit(const juce::String&);
-    void render(int id, Session session);
+    void render(int id, Session session, RenderRange range);
 
     bool testMode;
     ComPtr<ICoreWebView2Environment12> environment;

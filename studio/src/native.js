@@ -254,13 +254,22 @@
     devices(){return this.request('devices')}
     device(name){return this.request('device',{name})}
 
-    async render(input){
+    async render(input,windowFrames){
       const mix=this.snapshot({...input,monitor:0})
-      const length=frames(this.duration(input))
-      if(!length)throw Error('Add audio before rendering a mix.')
+      const total=frames(this.duration(input))
+      if(!total)throw Error('Add audio before rendering a mix.')
+      const options={mix}
+      if(windowFrames){
+        const {firstFrame,frameCount}=windowFrames
+        if(!Number.isInteger(firstFrame)||firstFrame<0||!Number.isInteger(frameCount)||
+           frameCount<1||frameCount>60*RATE+32||firstFrame+frameCount>total)
+          throw Error('Invalid analysis window.')
+        Object.assign(options,{firstFrame,frameCount})
+      }
+      const length=options.frameCount??total
       const {output}=await this.enqueue(async()=>{
         for(const t of mix.tracks)t.media=await this.upload(t.media)
-        return {output:this.request('render',{mix},(m,data)=>{
+        return {output:this.request('render',options,(m,data)=>{
           if(m.channels!==2||m.frames!==length||data.length!==2*length)
             throw Error('Unexpected JUCE render length or channel count.')
           const b=this.ctx.createBuffer(2,length,RATE)

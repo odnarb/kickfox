@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 global.window = {};
 require('../src/analysis.js');
+require('../src/diagnostics.js');
 require('../src/assistant.js');
 require('../src/commands.js');
 const {create,tools}=window.KFCommands;
@@ -49,13 +50,15 @@ async function rejected(promise,code) {
 }
 test('tool definitions have exactly the advertised permissions',()=>{
   const c=fixture();
-  assert.deepEqual(c.tools.map(t=>t.name),['get_session','measure_mix','measure_preview','propose_mix']);
+  assert.deepEqual(c.tools.map(t=>t.name),['get_session','measure_mix','measure_preview','measure_region','measure_track','compare_tracks','propose_mix']);
   assert.deepEqual(c.tools,tools);
-  assert.deepEqual(c.tools.map(t=>t.inputSchema.required),[[],['revision'],['revision','edits'],['revision','requestId','edits']]);
+  assert.deepEqual(c.tools.map(t=>t.inputSchema.required),[[],['revision'],['revision','edits'],
+    ['revision','start','end'],['revision','start','end','track'],['revision','start','end','track','other'],
+    ['revision','requestId','edits']]);
   assert.ok(c.tools.every(t=>t.description && t.inputSchema.additionalProperties===false));
   assert.deepEqual(JSON.parse(JSON.stringify(c.tools)),c.tools);
   c.tools.length=0;
-  assert.equal(fixture().tools.length,4);
+  assert.equal(fixture().tools.length,7);
 });
 test('session reports stable IDs and only public, copied data',async()=>{
   const {invoke,s,renders,offered}=fixture();
@@ -239,4 +242,76 @@ test('failures are sanitized and a rejected offer does not reserve its ID',async
   await rejected(invoke('propose_mix',proposal()),'NO_AUDIO');
   adapter.snapshot=fail;
   await rejected(invoke('get_session',{}),'SESSION_UNAVAILABLE');
+});
+
+function windowFixture(){
+  const f=fixture();
+  f.s.mix.tracks[0].mute=true;
+  f.s.mix.tracks[1].solo=true;
+  f.s.mix.limit=true;
+  f.adapter.render=async (mix,{firstFrame,frameCount})=>{
+    f.renders.push({mix,firstFrame,frameCount});
+    const data=new Float32Array(frameCount);
+    const gain=10**(mix.master/20);
+    const sign=!mix.tracks[0].mute?1:-1;
+    for(let i=0;i<frameCount;i++)data[i]=sign*gain*.25*Math.sin(2*Math.PI*(firstFrame+i)/48);
+    return {numberOfChannels:2,length:frameCount,duration:frameCount/48000,sampleRate:48000,
+      getChannelData:()=>data,private:secret};
+  };
+  return {...f,span:{revision:f.s.revision,start:17,end:18}};
+}
+test('regional candidate and track isolation honor time, context, privacy and session state',async()=>{
+  const {s,invoke,span,renders,offered}=windowFixture(), original=structuredClone(s);
+  const a=await invoke('measure_region',span);
+  assert.deepEqual(renders[0],{mix:original.mix,firstFrame:17*48000-16,frameCount:48032});
+  assert.ok(a.peakTime>=17&&a.peakTime<18);
+  assert.equal(a.start,17);assert.equal(a.end,18);
+  assert.equal(a.stage,'master');assert.equal(a.edits,undefined);
+  const b=await invoke('measure_region',{...span,edits:[{track:'master',gain:-4.0001}]});
+  assert.ok(Math.abs(a.rms-b.rms-3)<1e-4);
+  assert.deepEqual(b.edits,[{track:'master',gain:-4}]);
+  const isolated=await invoke('measure_track',{...span,track:first,edits:[{track:first,low:4}]});
+  const copy=renders[2].mix;
+  assert.equal(isolated.stage,'isolated');assert.equal(isolated.track,first);
+  assert.ok(!copy.limit&&copy.master===0&&copy.tracks.every(t=>!t.solo));
+  assert.ok(!copy.tracks[0].mute&&copy.tracks[1].mute);
+  assert.equal(copy.tracks[0].low,4);
+  const pair=await invoke('compare_tracks',{...span,track:first,other:second});
+  assert.equal(pair.correlation,-1);
+  assert.equal(pair.sumVsPowerDb,-120);
+  assert.equal(pair.sharedBands[0].hz,1000);
+  assert.ok(pair.sharedBands.length<=5);
+  assert.ok(!JSON.stringify([a,b,isolated,pair]).includes(secret));
+  assert.deepEqual(s,original);assert.equal(offered.length,0);
+  await invoke('measure_region',{...span,start:0,end:.1});
+  assert.equal(renders.at(-1).firstFrame,0);
+  await invoke('measure_region',{...span,start:34.9,end:35});
+  assert.equal(renders.at(-1).frameCount,4816);
+});
+test('invalid windows, track IDs, unsafe edits, stale revisions and interrupted comparisons fail closed',async()=>{
+  const {invoke,span,renders,offered,s,adapter}=windowFixture();
+  for(const patch of [{start:NaN},{start:true},{start:-1},{start:18},{end:36},{end:17.000001}])
+    await rejected(invoke('measure_region',{...span,...patch}),'INVALID_REGION');
+  await rejected(invoke('measure_region',{...span,requestId:'x'}),'INVALID_ARGUMENTS');
+  await rejected(invoke('measure_track',{...span,track:'nope'}),'INVALID_TRACK');
+  await rejected(invoke('measure_track',{...span,track:undefined}),'INVALID_TRACK');
+  await rejected(invoke('compare_tracks',{...span,track:first,other:first}),'INVALID_TRACK');
+  await rejected(invoke('measure_region',{...span,edits:[{track:first,pan:7}]}),'INVALID_EDIT');
+  await rejected(invoke('measure_region',{...span,revision:'old'}),'STALE_REVISION');
+  assert.equal(renders.length,0);
+  const job=invoke('compare_tracks',{...span,track:first,other:second});
+  s.revision='next';await rejected(job,'STALE_REVISION');
+  assert.equal(renders.length,1);assert.equal(offered.length,0);
+  adapter.render=async()=>{throw Error(secret);};
+  await rejected(invoke('measure_region',{...span,revision:'next'}),'RENDER_FAILED');
+});
+
+test('the frame-aligned end returned by the editor is accepted at subframe clip boundaries',async()=>{
+  const {invoke,s,span}=windowFixture();
+  s.mix.tracks[1].start+=.000017;
+  s.range=[34,35+1/48000];
+  const info=await invoke('get_session');
+  assert.deepEqual(info.range,s.range);
+  const result=await invoke('measure_region',{...span,start:info.range[0],end:info.range[1]});
+  assert.equal(result.end,s.range[1]);
 });

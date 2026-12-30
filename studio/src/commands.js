@@ -1,4 +1,4 @@
-// Browser-side command boundary. A transport may forward these four calls.
+// Editor command boundary shared by the embedded assistant and external MCP.
 // Only the host's offer callback receives the proposed, still uncommitted mix.
 ;(() => {
   'use strict';
@@ -20,6 +20,13 @@
   const edits = {type:'array',minItems:1,maxItems:65,items:{oneOf:[trackEdit,masterEdit]}};
   const metrics = 'Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.';
   const editUnits = 'Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit.';
+  const channel={type:'string',pattern:trackID.source};
+  const time={type:'number',minimum:0,maximum:1200.001};
+  const interval={revision,start:time,end:time};
+  const regionSchema=(fields={})=>object({...interval,...fields,edits},[...Object.keys(interval),...Object.keys(fields)]);
+  const scope='Use absolute timeline seconds [start,end), 0.1 to 60 s within the song. Omit edits to read the working mix, or supply proposed edits to test locally. Read-only. ';
+  const details='Also reports peakTime and 100 ms RMS extrema in timeline seconds, crestDb, L/R correlation and monoDeltaDb (mono RMS minus stereo RMS). ';
+  const isolated='Isolates after track processing including space, overriding mute/solo and bypassing master gain and limiter. ';
   const tools = [
     {
       name:'get_session',
@@ -37,6 +44,22 @@
       inputSchema:object({revision,edits})
     },
     {
+      name:'measure_region',
+      description:'Measure a section of the master with the current mute and solo switches. '+scope+details+metrics,
+      inputSchema:regionSchema()
+    },
+    {
+      name:'measure_track',
+      description:'Measure one stable track ID over a section. '+isolated+scope+details+metrics,
+      inputSchema:regionSchema({track:channel})
+    },
+    {
+      name:'compare_tracks',
+      description:'Compare two distinct stable track IDs over the same section. '+isolated+scope+
+        'Reports individual levels, cross-track correlation, sumVsPowerDb and bassSumVsPowerDb (negative indicates cancellation vs summed powers), and up to five sharedBands in Hz with both dBFS levels. Shared frequencies suggest where to listen, never prove masking.',
+      inputSchema:regionSchema({track:channel,other:channel})
+    },
+    {
       name:'propose_mix',
       description:'Stage a reversible preview for human review. '+editUnits+' Supply a fresh requestId. Retry an identical request with the same ID. No playback or commit.',
       inputSchema:object({revision,requestId:{type:'string',pattern:token.source},edits})
@@ -44,7 +67,9 @@
   ];
 
   const messages = {
-    UNKNOWN_METHOD:'Use get_session, measure_mix, measure_preview or propose_mix.',
+    UNKNOWN_METHOD:'Use a listed Studio measurement, get_session or propose_mix.',
+    INVALID_REGION:'Use timeline seconds within the song, for a section of 0.1 to 60 seconds.',
+    INVALID_TRACK:'Read get_session and use distinct, current track IDs.',
     INVALID_ARGUMENTS:'Use only the arguments in this tool’s input schema.',
     INVALID_EDIT:'Check the current track IDs, bounds and fades. Include at least one actual change.',
     STALE_REVISION:'The working mix changed. Read get_session and prepare a new request.',
@@ -71,6 +96,17 @@
   const num = n => Number.isFinite(n) ? n : null;
   const end = t => t.start + (t.out-t.in);
   const duration = mix => Math.max(0,...mix.tracks.map(end));
+  const frames = s => Math.round(s*48000);
+
+  // A shared band is a listening cue. Two non-simultaneous notes can have
+  // the same frequency, so this list deliberately makes no masking claim.
+  function sharedBands(a,b) {
+    const levels=new Map(b.spectrum.map(p=>[p.hz,p.db]));
+    return a.spectrum.map(p=>({hz:p.hz,trackDb:p.db,otherDb:levels.get(p.hz)}))
+      .filter(p=>Number.isFinite(p.trackDb)&&Number.isFinite(p.otherDb)&&
+        p.trackDb>=Math.max(-80,a.rms-15)&&p.otherDb>=Math.max(-80,b.rms-15))
+      .sort((x,y)=>Math.min(y.trackDb,y.otherDb)-Math.min(x.trackDb,x.otherDb)).slice(0,5);
+  }
 
   // Return closed-vocabulary role hints. Never forward an arbitrary name or path.
   function role(s) {
@@ -91,7 +127,7 @@
     }));
     const d=duration(mix);
     const validRange=Array.isArray(range) && range.length===2 && range.every(Number.isFinite)
-      && range[0]>=0 && range[1]>=range[0] && range[1]<=d+0.00001;
+      && range[0]>=0 && range[1]>=range[0] && range[1]<=d+2/48000;
     return {revision,selection:tracks.some(t=>t.id===selection) ? selection : null,
       range:validRange ? [range[0],range[1]] : [0,d],loop:!!loop&&validRange,
       duration:d,master:{gain:num(mix.master) ?? 0,limit:!!mix.limit},tracks};
@@ -187,6 +223,58 @@
       current(revision);
       return {revision,duration:b.duration,sampleRate:b.sampleRate,channels:b.numberOfChannels,...stats};
     }
+    async function diagnose(s,args) {
+      const {start,end,track,other,revision}=args;
+      const total=Math.max(...s.mix.tracks.map(t=>frames(t.start)+frames(t.out)-frames(t.in)));
+      check([start,end].every(v=>Number.isFinite(v)&&v>=0&&v<=1200.001)&&
+        end<=Math.max(duration(s.mix),total/48000)+1e-9&&end-start>=.1-1e-9&&end-start<=60+1e-9,'INVALID_REGION');
+      const first=frames(start), last=Math.min(total,frames(end));
+      check(last-first>=4800&&last-first<=60*48000,'INVALID_REGION');
+      for(const k of ['track','other'])if(Object.hasOwn(args,k))
+        check(matches(args[k],trackID)&&s.mix.tracks.some(t=>t.id===args[k]),'INVALID_TRACK');
+      check(!other||other!==track,'INVALID_TRACK');
+      const preview=Object.hasOwn(args,'edits')?validated(canonical(args.edits),s):null;
+      const mix=preview?preview.p.mix:s.mix;
+      // Keep the true-peak interpolation context, including samples outside
+      // the selection, while bounding the shared buffer. Warm-up stays native.
+      const firstFrame=Math.max(0,first-16), frameCount=Math.min(total,last+16)-firstFrame;
+      const from=(first-firstFrame)/48000, to=(last-firstFrame)/48000;
+      const live=()=>{current(revision);return true;};
+      const target={revision,sampleRate:48000,channels:2,stage:track?'isolated':'master',
+        ...(preview?{edits:preview.changes}:{})};
+      async function read(id){
+        const copy=structuredClone(mix);
+        if(id){
+          // Keep all clips for render length, including any room tail after
+          // this clip ends. Nothing is written to the live solo or mute state.
+          copy.master=0;copy.limit=false;
+          for(const t of copy.tracks){t.solo=false;t.mute=t.id!==id;}
+        }
+        const buffer=await adapter.render(copy,{firstFrame,frameCount});
+        live();
+        check(buffer.length===frameCount&&buffer.numberOfChannels===2&&buffer.sampleRate===48000,'RENDER_FAILED');
+        const result=await window.KFDiagnostics.measure(buffer,from,to,live,firstFrame/48000);
+        live();
+        check(result&&Number.isFinite(result.rms),'RENDER_FAILED');
+        return {buffer,result};
+      }
+      try {
+        const a=await read(track);
+        if(!other)return {...target,...(track?{track}:{}),...a.result};
+        // The desktop renderer admits only one offline render at a time.
+        const b=await read(other);
+        const comparison=await window.KFDiagnostics.overlap(a.buffer,b.buffer,from,to,live);
+        live();
+        check(comparison,'RENDER_FAILED');
+        const levels=({rms,peak,bass,mid,treble,lufs})=>({rms,peak,bass,mid,treble,lufs});
+        return {...target,start:a.result.start,end:a.result.end,duration:a.result.duration,
+          track,other,trackLevels:levels(a.result),otherLevels:levels(b.result),
+          ...comparison,sharedBands:sharedBands(a.result,b.result)};
+      } catch(e) {
+        if(e instanceof CommandError)throw e;
+        throw new CommandError('RENDER_FAILED');
+      }
+    }
     function stage(s,requestId,edits) {
       const revision=s.revision;
       const signature=JSON.stringify([revision,edits]);
@@ -207,13 +295,14 @@
       try {
         const tool=tools.find(t=>t.name===name);
         check(tool,'UNKNOWN_METHOD');
-        check(record(args) && Object.keys(args).length===tool.inputSchema.required.length &&
+        check(record(args) && Object.keys(args).every(k=>Object.hasOwn(tool.inputSchema.properties,k)) &&
           tool.inputSchema.required.every(k=>Object.hasOwn(args,k)));
         if(name==='get_session') return publicSession(current());
         check(matches(args.revision,token));
         const s=current(args.revision);
         check(s.mix.tracks.length>0,'NO_AUDIO');
         if(name==='measure_mix') return await measure(s);
+        if(['measure_region','measure_track','compare_tracks'].includes(name))return await diagnose(s,args);
         if(name==='measure_preview') {
           // Use the exact proposal validation and rounding without consuming a
           // request ID, touching a staged offer or changing the working mix.

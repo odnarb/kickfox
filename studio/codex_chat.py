@@ -2,7 +2,7 @@
 
 The app-server isolates a fresh temporary thread from regular coding tools, user
 hooks, workspace instructions and MCP servers. The only tools advertised here
-are the same four operations dispatched through the validated Studio bridge.
+are the same seven operations dispatched through the validated Studio bridge.
 """
 import contextlib
 import json
@@ -16,7 +16,7 @@ import setup_codex
 
 
 TOOLS = Path(__file__).with_name("src") / "tools.json"
-NAMES = {"get_session", "measure_mix", "measure_preview", "propose_mix"}
+NAMES = {"get_session", "measure_mix", "measure_preview", "measure_region", "measure_track", "compare_tracks", "propose_mix"}
 TURN_TIMEOUT = 240
 MAX_MESSAGE = 4 * 1024 * 1024
 MAX_REPLY = 16_384
@@ -28,7 +28,12 @@ is a hint. Clips can share a recording. Do not assume a stereo mix contains isol
 Respond in concise plain text. Respect the user's taste and manual changes."""
 RULES = """Read get_session on every song request. Stop if its revision differs from the
 requested revision, or if a tool reports stale state. Use measure_mix for a baseline.
-For analysis or questions, report the evidence without proposing edits. For requested
+Use measure_region for a passage or transition. Compare the same window with edits to
+verify the local change. Use measure_track to isolate a channel or a reference and
+compare_tracks for two overlapping channels. Favor the selected range when relevant.
+Shared bands alone cannot prove masking. Check cancellation separately. For requests
+for alternatives, compare candidates privately and present one for review. Leave final
+listening judgments to the user. For analysis or questions, report the evidence without proposing edits. For requested
 edits, use measure_preview to check the candidate first. Compare loudness and estimated
 true peak with baseline. Refine if needed. To submit for review, call propose_mix once,
 with the same revision and exact measured edits, and a fresh requestId. Use stable

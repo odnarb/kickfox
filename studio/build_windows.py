@@ -29,7 +29,7 @@ def main():
         sys.exit("Build the Windows editor on Windows with Visual Studio C++ tools.")
     cmake = find_cmake()
     ctest = cmake.with_name("ctest.exe")
-    subprocess.run([cmake, "-S", ROOT / "studio/native", "-B", BUILD, "-A", "x64",
+    subprocess.run([cmake, "-S", ROOT / "studio/native", "-B", BUILD, "-A", "x64", "-DKICKFOX_BUILD_DESKTOP=ON",
                     "-DPython3_EXECUTABLE=" + sys.executable], check=True)
     subprocess.run([cmake, "--build", BUILD, "--config", "Release", "--parallel", "1"], check=True)
     # A build should not leave behind a new pair of WebView2 profiles each time.

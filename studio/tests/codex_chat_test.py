@@ -83,6 +83,10 @@ def worker(mode):
             tool("measure_mix", ok=mode == "mix", revision=revision)
             tool("propose_mix", ok=False, **offer)  # No preview yet.
             if mode == "mix":
+                tool("measure_region", revision=revision, start=17, end=18, edits=offer["edits"])
+                tool("measure_track", revision=revision, start=17, end=18, track="a")
+                tool("compare_tracks", revision=revision, start=17, end=18, track="a", other="b")
+                tool("propose_mix", ok=False, **offer)  # Section stats do not qualify as full preview.
                 tool("measure_preview", ok=False, revision="stale", edits=offer["edits"])
                 measured = tool("measure_preview", revision=revision,
                                 edits=[{"track": "master", "gain": -2.001}])
@@ -264,7 +268,8 @@ class ChatTests(unittest.TestCase):
 
     def test_transport_through_real_bridge_stages_only_measured_edits(self):
         self.assertEqual(self.exercise_bridge("mix"),
-                         ["get_session", "measure_mix", "measure_preview", "propose_mix"])
+                         ["get_session", "measure_mix", "measure_region", "measure_track",
+                          "compare_tracks", "measure_preview", "propose_mix"])
 
     def test_transport_through_real_bridge_rejects_changed_song(self):
         self.assertEqual(self.exercise_bridge("changed"), ["get_session"])

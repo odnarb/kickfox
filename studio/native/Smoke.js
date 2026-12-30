@@ -34,6 +34,14 @@
         check(full.length === 1680000 && full.numberOfChannels === 2 && full.sampleRate === 48000, 'Wrong render size')
         const rough = KFMeter.loudness(full)
         check(Math.abs(rough.lufs + 16.46) < .1, 'Demo loudness or monitoring gain mismatch')
+        const firstFrame = 17 * 48000 + 13, frameCount = 48579
+        const section = await engine.render(mix, {firstFrame, frameCount})
+        check(section.length === frameCount && section.numberOfChannels === 2, 'Wrong analysis range size')
+        for (const ch of [0, 1]) {
+            const reference = full.getChannelData(ch)
+            check(section.getChannelData(ch).every((v, i) => v === reference[firstFrame + i]),
+                  'Analysis range differs from full render')
+        }
         document.querySelector('[data-q="Smooth the join"]').click()
         await until(() => engine.position > 14.2 && engine.peaks().left > 0, 'Native transport did not advance')
         const before = engine.position

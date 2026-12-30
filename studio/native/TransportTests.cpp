@@ -1,6 +1,9 @@
 #include "Session.h"
+#include "Capture.h"
+#ifdef KICKFOX_DEVICE_TESTS
 #include "Output.h"
 #include <windows.h>
+#endif
 #include <iostream>
 
 namespace {
@@ -84,6 +87,11 @@ void captureTest() {
     auto trimmed = shortTake.finish();
     require(trimmed->getNumSamples() == 512 && trimmed->getSample(1,10) == -1.f,
             "Early stop should keep valid samples only");
+    std::cout << "Multitrack alignment, meter and capture bounds passed.\n";
+}
+
+#ifdef KICKFOX_DEVICE_TESTS
+void deviceTest() {
     Transport t;
     Output output(t);
     juce::var result(new juce::DynamicObject);
@@ -98,7 +106,7 @@ void captureTest() {
         catch (const std::exception&) { continue; }
         throw std::runtime_error("Invalid device command accepted.");
     }
-    std::cout << "Multitrack alignment, meter, capture bounds and device checks passed.\n";
+    std::cout << "Device checks passed.\n";
 }
 
 // Opt in explicitly. Capture one channel for one second, discard all samples,
@@ -188,14 +196,24 @@ void silentProbe(bool asio) {
     }
     throw std::runtime_error("No audio callback received.");
 }
+#endif
 }
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 2 && std::string(argv[1]) == "--silent-output") silentProbe(false);
+        if (argc == 1) {
+            transportTest();
+            captureTest();
+#ifdef KICKFOX_DEVICE_TESTS
+            deviceTest();
+#endif
+        }
+#ifdef KICKFOX_DEVICE_TESTS
+        else if (argc == 2 && std::string(argv[1]) == "--silent-output") silentProbe(false);
         else if (argc == 2 && std::string(argv[1]) == "--silent-asio") silentProbe(true);
         else if (argc == 2 && std::string(argv[1]) == "--test-default-input") inputProbe();
-        else { transportTest(); captureTest(); }
+#endif
+        else throw std::runtime_error("Unknown or unavailable device test.");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

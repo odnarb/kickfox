@@ -38,8 +38,12 @@ class Engineer:
         if prompt == "Do you see that now?":
             assert snapshot["master"]["gain"] == -2
             return "Your accepted gain is still in the mix."
+        span = dict(revision=revision, start=17, end=18)
+        section = call("measure_region", span)
+        assert section["start"] == 17 and section["end"] == 18
         on_text("Checking headroom…")
         edits = [{"track": "master", "gain": -2}]
+        call("measure_region", dict(span, edits=edits))
         after = call("measure_preview", {"revision": revision, "edits": edits})
         assert abs(current["lufs"] - after["lufs"] - 2) < .01
         result = call("propose_mix", {"revision": revision, "requestId": "chat-1", "edits": after["edits"]})
@@ -72,12 +76,19 @@ def exercise(page, studio):
             action("panel").click()
         expect(action("send")).to_be_in_viewport()
         assert js("document.querySelector('.chatComposer').scrollWidth<=document.querySelector('.chatComposer').clientWidth")
+    action("fillRegion").click()
+    assert "14 to 21 seconds" in el("#request").input_value()
     action("fillMeasure").click()
     assert "Leave the mix unchanged" in el("#request").input_value()
     el("#request").fill("Lower the master by 2 dB")
     el("#request").press("Enter")
     expect(el("#offerReply")).to_contain_text("headroom", timeout=15000)
     assert not el("#offerReply em").count()
+    el(".chatEvidence summary").click()
+    expect(el(".chatEvidence dt").last).to_have_text("Mono change · dB")
+    expect(el(".chatEvidence small").first).to_contain_text("At request · 00:17.00")
+    expect(el(".chatEvidence small").last).to_contain_text("Trial 1 · Offered")
+    el(".chatEvidence summary").click()
     expect(el(".chatCompare")).to_contain_text("dBTP")
     assert js("!engine.playing && !window.unwantedCopy && !proposal") and js("mix") == original
     # A second request may use the same model-generated ID after dismissal.

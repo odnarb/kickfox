@@ -19,11 +19,13 @@ from bridge import CALL_TIMEOUT, HOST, read_pairing, user_secret
 # This is the same descriptor list exposed by KFCommands.tools. Discovery is
 # available before pairing, but never starts the desktop app or grants access.
 TOOLS = json.loads((Path(__file__).resolve().parent / "src" / "tools.json").read_text(encoding="utf-8"))
-NAMES = {"get_session", "measure_mix", "measure_preview", "propose_mix"}
+NAMES = {"get_session", "measure_mix", "measure_preview", "measure_region", "measure_track", "compare_tracks", "propose_mix"}
 if len(TOOLS) != len(NAMES) or {tool["name"] for tool in TOOLS} != NAMES:
     raise RuntimeError("Unexpected tool list. Reinstall the Studio kit.")
-SERVER = Server("kickfox-studio", version="0.2.0", instructions=(
-    "Use get_session first, then measure_mix for that revision. Before proposing "
+SERVER = Server("kickfox-studio", version="0.3.0", instructions=(
+    "Use get_session first, then measure_mix for that revision. "
+    "Use measure_region for passages, measure_track for isolated channels and "
+    "compare_tracks for overlap and cancellation. Before proposing "
     "changes, call measure_preview with the same revision and candidate edits. "
     "Compare measurements. Only propose_mix stages edits for review. "
     "Use a unique requestId for each new proposal. A staged proposal requires "

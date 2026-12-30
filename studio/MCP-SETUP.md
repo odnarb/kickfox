@@ -32,7 +32,7 @@ Open or import a song first. Choose **Connect Codex → Enable for this song**, 
 - **Stop** interrupts the current reply and resets model context. Earlier messages remain visible until disconnect. The last 30 exchanges are displayed in this window. Changing songs, disconnecting or reloading ends the conversation. Studio never writes the transcript to a project or autosave.
 - **Copy prompt** is an optional fallback for a separate local CLI conversation. Open a fresh Codex session after updating its tools. The CLI has its own conversation and other permissions.
 
-Studio launches `codex app-server` over local pipes with a temporary isolated thread. Only the four Studio operations below are offered to that thread. Studio checks the isolation acknowledgement before sending the message. If your CLI lacks this feature, update the Windows CLI or use the copy option. If Codex reports that it cannot start a turn, check your local sign-in and usage limits. Chat does not join an existing web or terminal conversation.
+Studio launches `codex app-server` over local pipes with a temporary isolated thread. Only the seven Studio operations below are offered to that thread. Studio checks the isolation acknowledgement before sending the message. If your CLI lacks this feature, update the Windows CLI or use the copy option. If Codex reports that it cannot start a turn, check your local sign-in and usage limits. Chat does not join an existing web or terminal conversation.
 
 ## First listen with Foxfire
 
@@ -53,11 +53,26 @@ Import sections in sequence or align stems. In **AI engineer** choose **Draft a 
 | `get_session` | Working revision, stable track IDs, role hints, selection, timing, loop, controls and source measurements. |
 | `measure_mix` | Full working mix at that revision. Reports duration, channels, sample rate, integrated LUFS, sample peak, estimated true peak, RMS, three broad band levels and a sampled 31-band spectrum. |
 | `measure_preview` | Renders a proposed set of edits against the same revision. Returns the same measurements and the exact normalized edits. Leaves the working mix and any pending offer untouched. |
+| `measure_region` | One interval of master output with the working mute and solo switches. |
+| `measure_track` | One isolated channel over the same timeline, after track processing and before the master. Use a stable `track` ID. |
+| `compare_tracks` | Two isolated channels, identified by `track` and `other`. Returns individual levels, correlations, summed power changes and shared spectral bands. |
 | `propose_mix` | Stages absolute control values for human review. Requires the revision, a unique `requestId` and one edit per affected track or master. |
 
 Audio, file paths and track names stay out of these tool responses. Your typed messages and tool results go to the model. Leave private information out of your messages. Any separately connected MCP client has its own permissions. It can stage a proposal without the embedded chat's measurement requirement, but only you can keep changes.
 
 A changed mix requires a fresh revision from `get_session`. Retry an identical proposal with its original ID. A duplicate acknowledges the earlier request without staging it again. Use a new ID for a new proposal or a fresh audition after dismissal.
+
+## Read a section
+
+Try “Measure 17–18 seconds, compare the two clips for bass cancellation and check how a one-second crossfade would change the same passage. Leave the mix unchanged.”
+
+All three section tools require the working `revision` and absolute timeline `start` and `end` in seconds. Use 0.1 to 60 seconds inside the song. The end is exclusive. Times round to the nearest 48 kHz frame. Omit `edits` for the working mix or use the same absolute edits as `measure_preview` to test a candidate. A section result cannot replace the required full-song measurements for a chat offer. The tools never play audio, seek the transport, stage changes or alter a pending preview.
+
+- A master reading includes the active mix and master processing. Isolation overrides mute and solo on a temporary copy, includes track EQ, pan, fades, dynamics and room, and bypasses master gain and limiting. Use an imported muted reference as an isolated track. Changes to other tracks or the master will have no effect on that reading.
+- The native engine processes earlier audio to preserve effect history. It only sends the requested window and up to 16 context frames on either side to the local editor. A short window late in a song may take longer than one near the beginning.
+- Single-section and track readings include integrated LUFS when at least one 400 ms block clears the gate, sample and estimated 4× true peak, RMS, three bands and a sampled third-octave spectrum. Peak time is the absolute sample-peak position. The loudest and quietest windows use 100 ms RMS. Crest is sample peak relative to RMS. Mono change compares the RMS of (L+R)/2 with the stereo RMS. A negative value can reflect width or cancellation.
+- For a pair, correlation compares aligned samples in matching channels. The sum change compares actual summed power to the sum of each channel's independent power. Around +3.01 dB indicates equal, identical signals. Zero dB indicates no net reinforcement. A negative result indicates net cancellation. Bass uses the same 200 Hz low-pass as the band meter. Unavailable ratios return null.
+- Up to five shared third-octave bands are ordered by the quieter of the two levels. Each must be within 15 dB of its track's RMS and at least −80 dBFS. This is a cue to listen. Energy at the same frequency can occur at different times, so it cannot prove perceptual masking.
 
 ## Access and recovery
 
@@ -77,7 +92,7 @@ After enabling a song, run this from the repository root to isolate a Studio con
 studio\.venv\Scripts\python.exe -I studio\check_codex.py
 ```
 
-The check starts the local MCP server over stdio, verifies its four tools, reads the current revision and measures it. It prints track count, length, integrated loudness, sample peak and estimated true peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. Send a message in Studio to verify the local app-server path as well.
+The check starts the local MCP server over stdio, verifies its seven tools, reads the current revision and measures it. It prints track count, length, integrated loudness, sample peak and estimated true peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. Send a message in Studio to verify the local app-server path as well.
 
 The optional Windows `tests/codex_client.py` check uses an ephemeral Codex app-server thread and a temporary test grant. It sends no model prompt and does not register a server for your user. A real song still requires explicit approval.
 

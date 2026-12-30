@@ -1,41 +1,68 @@
 cmake_minimum_required(VERSION 3.22)
 project(KickfoxStudio VERSION 0.5.0 LANGUAGES C CXX)
-if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Use an x64 MSVC Windows build of Kickfox Studio.")
+option(KICKFOX_BUILD_DESKTOP "Build the Windows x64 Studio app and device adapters" ${WIN32})
+if(KICKFOX_BUILD_DESKTOP AND (NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8))
+    message(FATAL_ERROR "Use x64 MSVC on Windows for Studio, or -DKICKFOX_BUILD_DESKTOP=OFF for the engine.")
 endif()
 
 include(FetchContent)
 set(JUCE_MODULES_ONLY ON CACHE BOOL "" FORCE)
+if(WIN32)
+    set(juce_git_options GIT_CONFIG core.longpaths=true http.sslBackend=schannel)
+endif()
 FetchContent_Declare(juce
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
     GIT_TAG e929d107f59a7d14d826236bbe66fcc4ee46fdc8
-    GIT_CONFIG core.longpaths=true http.sslBackend=schannel)
-FetchContent_Declare(webview2
-    DOWNLOAD_NAME webview2.zip
-    URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3485.44/microsoft.web.webview2.1.0.3485.44.nupkg
-    URL_HASH SHA256=bc09150b179246ac90189649b13be8e6b11b3ac200e817e18df106e1f3cf489e)
-FetchContent_MakeAvailable(juce webview2)
+    ${juce_git_options})
+FetchContent_MakeAvailable(juce)
 set(CMAKE_CXX_STANDARD 17)
-add_compile_options(/utf-8 /bigobj /MP)
-add_library(juce_audio STATIC)
-target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
-target_include_directories(juce_audio PUBLIC "${juce_SOURCE_DIR}/modules")
-target_compile_definitions(juce_audio PUBLIC JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_ASIO=1
-    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+    add_compile_options(/utf-8 /bigobj /MP)
+endif()
 
-add_library(kickfox_engine STATIC Mixer.cpp Transport.cpp)
+# Compile JUCE's interface sources once for the engine and all its consumers.
+add_library(juce_audio STATIC)
+target_link_libraries(juce_audio PRIVATE juce::juce_audio_basics)
+target_include_directories(juce_audio PUBLIC "${juce_SOURCE_DIR}/modules")
+# Headers must see the same JUCE module and debug flags as the static library.
+target_compile_definitions(juce_audio INTERFACE "$<TARGET_PROPERTY:juce_audio,COMPILE_DEFINITIONS>")
+target_compile_definitions(juce_audio PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+if(WIN32)
+    target_compile_definitions(juce_audio PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+
+add_library(kickfox_engine STATIC Mixer.cpp Transport.cpp Session.cpp Capture.cpp)
+target_include_directories(kickfox_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(kickfox_engine PUBLIC cxx_std_17)
 target_link_libraries(kickfox_engine PUBLIC juce_audio)
 enable_testing()
 add_executable(mixer_tests MixerTests.cpp)
 target_link_libraries(mixer_tests PRIVATE kickfox_engine)
 add_test(NAME mixer COMMAND mixer_tests)
-add_library(desktop_audio STATIC EngineBridge.cpp Output.cpp Session.cpp Capture.cpp)
+add_executable(transport_tests TransportTests.cpp)
+target_link_libraries(transport_tests PRIVATE kickfox_engine)
+add_test(NAME transport COMMAND transport_tests)
+add_executable(render_tests RenderTests.cpp)
+target_link_libraries(render_tests PRIVATE kickfox_engine)
+add_test(NAME render COMMAND render_tests)
+
+if(NOT KICKFOX_BUILD_DESKTOP)
+    return()
+endif()
+
+FetchContent_Declare(webview2
+    DOWNLOAD_NAME webview2.zip
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3485.44/microsoft.web.webview2.1.0.3485.44.nupkg
+    URL_HASH SHA256=bc09150b179246ac90189649b13be8e6b11b3ac200e817e18df106e1f3cf489e)
+FetchContent_MakeAvailable(webview2)
+target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
+target_compile_definitions(juce_audio PRIVATE JUCE_ASIO=1 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0)
+add_library(desktop_audio STATIC EngineBridge.cpp Output.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
-add_executable(transport_tests TransportTests.cpp)
+target_compile_definitions(transport_tests PRIVATE KICKFOX_DEVICE_TESTS=1)
 target_link_libraries(transport_tests PRIVATE desktop_audio)
-add_test(NAME transport COMMAND transport_tests)
 
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS Smoke.js)

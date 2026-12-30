@@ -36,3 +36,11 @@
  .chatComposer small{padding-top:4px}
  .chatComposer{padding-block:7px}
 }
+.chatEvidence{margin:10px 0;padding:0 11px;border:1px solid var(--outline);border-radius:9px;background:#14223b;font:12px/1.5 'Segoe UI',sans-serif}
+.chatEvidence summary{padding:8px 0;color:var(--aqua);cursor:pointer;font-weight:600}
+.chatEvidence section{padding:8px 0;border-top:1px solid var(--outline);overflow-wrap:anywhere}
+.chatEvidence strong,.chatEvidence small{display:block}
+.chatEvidence small{font-size:11.5px;color:var(--muted)}
+.chatEvidence dl{display:grid;grid-template-columns:1fr auto;gap:2px 6px;margin:6px 0 0}
+.chatEvidence dt{color:var(--muted)}
+.chatEvidence dd{margin:0;text-align:right;font-family:var(--mono)}

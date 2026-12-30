@@ -16,7 +16,7 @@ const boundary=KFCommands.create({
     if(!ready||!linkEnabled||Date.now()>=linkExpiry)throw Error('Offline')
     return {mix,revision:mixRevision,selection,range,loop}
   },
-  render(m){return engine.render(m)},
+  render(m,windowFrames){return engine.render(m,windowFrames)},
   offer(p){
     if(!linkEnabled||incoming||proposal||listenA||agentAbort||liveEdit||drag||knobDrag||dialog.open||mixRevision!==p.revision)throw Error('Busy')
     incoming=p
@@ -37,7 +37,8 @@ function updateLink(){
   }
 }
 function linkStatus(){return linkSeen?'Last request at '+new Date(linkSeen).toLocaleTimeString():'Waiting for a request'}
-const labels={get_session:'Read session',measure_mix:'Measured mix',measure_preview:'Measured preview',propose_mix:'Proposed mix'}
+const labels={get_session:'Read session',measure_mix:'Measured mix',measure_preview:'Measured preview',
+  measure_region:'Measured section',measure_track:'Measured track',compare_tracks:'Compared tracks',propose_mix:'Proposed mix'}
 async function linkRequest(action,data={},keepalive=false){
   const r=await bridge('mcp/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,pageId,...data}),keepalive})
   return r.json()
@@ -118,7 +119,7 @@ function connectionDialog(){
     'Save your project, close Studio and run Connect-Codex.cmd in the studio folder. Reopen the project and enable this song.'
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
   modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div><p>'+esc(info)+'</p>'+
-    '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure the full mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+
+    '<div class="permissions">'+[['audio-lines','Read track settings and measurements'],['gauge','Measure sections, tracks and mix locally'],['sliders-horizontal','Suggest changes for your approval']].map(([g,t])=>'<div>'+icon(g,17)+t+'</div>').join('')+'</div>'+
     '<p>Send uses your signed-in Codex account. Codex receives your messages, settings, track IDs, roles and measurements. Studio keeps audio and filenames local. Disconnecting clears this chat.</p>'+
     '<div id="linkHealth"></div><div id="events"></div>'+
     '<div class="actions">'+(token?btn('close','','Back','line'):'')+options+'</div></div>')
@@ -129,7 +130,7 @@ async function copyCodexPrompt(){
   const text=[
     'Use only the kickfox-studio MCP tools. Stop if unavailable. Call get_session first.',
     'Continue only if the revision is exactly '+revision+'. Stop and ask me for a fresh prompt if it differs or becomes stale.',
-    'Call measure_mix. For any proposed changes call measure_preview first, compare the results, then use propose_mix once with those same edits at the same revision if justified. Leave other settings alone.',
+    'Call measure_mix. For specific passages use measure_region, measure_track or compare_tracks, including candidate edits if relevant. For any proposal call measure_preview first, compare the results, then use propose_mix once with those same edits at the same revision if justified. Leave other settings alone.',
     'Use stable track IDs, absolute control values and a unique requestId. Reuse the ID only for an identical retry.',
     'Report the measured loudness and peak, explain each proposed change and wait for my review. Do not play, apply, save or export.',
     '',

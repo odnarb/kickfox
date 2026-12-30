@@ -81,6 +81,26 @@
   }
   const low = crossover(200), high = crossover(4000);
 
+  // Use the same 200 Hz split for band measurements and phase comparisons.
+  // Each call creates an independent, zero-initialized channel filter.
+  function bassFilter() {
+    let p1 = 0, p2 = 0;
+    return {
+      rest: 0,
+      next(x) {
+        if (x === 0 && Math.abs(p1) + Math.abs(p2) < 1e-30) {
+          p1 = p2 = this.rest = 0;
+          return 0;
+        }
+        const p = x - low.a1 * p1 - low.a2 * p2;
+        const l = low.lp * (p + 2*p1 + p2);
+        this.rest = low.hp * (p - 2*p1 + p2);
+        p2 = p1; p1 = p;
+        return l;
+      }
+    };
+  }
+
   function bands(buffer, fromSeconds = 0, toSeconds = buffer.duration) {
     check(buffer);
     const clamp = n => Math.max(0, Math.min(buffer.length, Math.round(n * sampleRate)));
@@ -89,23 +109,20 @@
     let bass = 0, mid = 0, treble = 0;
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const samples = buffer.getChannelData(ch);
-      let p1 = 0, p2 = 0, q1 = 0, q2 = 0;
+      const filter = bassFilter();
+      let q1 = 0, q2 = 0;
       // Drain both filters into zeros, without reading beyond the selected region.
       for (let i = from; i < to + 1440; i++) {
-        const x = i < to ? samples[i] : 0;
-        if (x === 0 && Math.abs(p1) + Math.abs(p2) + Math.abs(q1) + Math.abs(q2) < 1e-30) {
-          p1 = p2 = q1 = q2 = 0;
+        const l = filter.next(i < to ? samples[i] : 0);
+        bass += l * l;
+        if (filter.rest === 0 && Math.abs(q1) + Math.abs(q2) < 1e-30) {
+          q1 = q2 = 0;
           continue;
         }
-        const p = x - low.a1 * p1 - low.a2 * p2;
-        const l = low.lp * (p + 2*p1 + p2);
-        const rest = low.hp * (p - 2*p1 + p2);
-        p2 = p1; p1 = p;
-        const q = rest - high.a1 * q1 - high.a2 * q2;
+        const q = filter.rest - high.a1 * q1 - high.a2 * q2;
         const m = high.lp * (q + 2*q1 + q2);
         const h = high.hp * (q - 2*q1 + q2);
         q2 = q1; q1 = q;
-        bass += l * l;
         mid += m * m;
         treble += h * h;
       }
@@ -138,7 +155,6 @@
       const end = Math.min(first+64, length);
       let local = 0;
       for (let i = first; i < end+31; i++) local = Math.max(local, Math.abs(data[i]));
-      peak = Math.max(local, peak);
       if (local*maxGain <= peak) continue;
       for (let i = first; i < end; i++) {
         let a = 0, b = 0, c = 0;
@@ -148,7 +164,9 @@
           b += (x+y)*half[j];
           c += y*quarter[j] + x*quarter[31-j];
         }
-        peak = Math.max(peak, Math.abs(a), Math.abs(b), Math.abs(c));
+        // Context taps outside a selection inform interpolation, but only
+        // sample centers in the requested interval count as direct peaks.
+        peak = Math.max(peak, Math.abs(data[i+15]), Math.abs(a), Math.abs(b), Math.abs(c));
       }
     }
     if (!Number.isFinite(peak)) throw Error('Cannot measure invalid audio samples.');
@@ -160,9 +178,9 @@
 
   // Take evenly distributed Hann windows across the render. Cap the FFT
   // budget per song. This is a spectral overview, not a peak detector.
-  function* spectrum(buffer) {
-    const n = 16384, size = Math.min(n, buffer.length);
-    const count = Math.min(64, 1 + Math.ceil((buffer.length-size)/(n/2)));
+  function* spectrum(buffer, first, length) {
+    const n = 16384, size = Math.min(n, length);
+    const count = Math.min(64, 1 + Math.ceil((length-size)/(n/2)));
     const energy = new Float64Array(centers.length);
     const real = new Float64Array(n), imag = new Float64Array(n);
     const sine = new Float64Array(n/2), cosine = new Float64Array(n/2);
@@ -183,7 +201,7 @@
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const data = buffer.getChannelData(ch);
       for (let frame = 0; frame < count; frame++) {
-        const start = count === 1 ? 0 : Math.round(frame*(buffer.length-size)/(count-1));
+        const start = first + (count === 1 ? 0 : Math.round(frame*(length-size)/(count-1)));
         if (size < n) real.fill(0);
         imag.fill(0);
         for (let i = 0; i < size; i++) real[reverse[i]] = data[start+i]*win[i];
@@ -213,15 +231,21 @@
     return centers.map((hz,i) => ({hz,db:energy[i] ? toDb(2*energy[i]/denominator) : null}));
   }
 
-  function* scan(buffer, includeSpectrum) {
+  function* scan(buffer, includeSpectrum, startFrame = 0, endFrame = buffer.length) {
     check(buffer);
+    if (!Number.isInteger(startFrame) || !Number.isInteger(endFrame) ||
+        startFrame < 0 || endFrame < startFrame || endFrame > buffer.length)
+      throw Error('Invalid mastering frame range.');
     const block = 96000, scratch = new Float32Array(block+31);
+    // Include interpolation tails at physical boundaries only. Selection
+    // boundaries use up to 16 neighboring frames of the continuous render.
+    const start = startFrame === 0 ? -16 : startFrame;
+    const stop = endFrame === buffer.length ? endFrame+15 : endFrame;
     let peak = 0;
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const data = buffer.getChannelData(ch);
-      // Zero-extend both ends, including the interpolation filter's tails.
-      for (let first = -16; first < buffer.length+15; first += block) {
-        const end = Math.min(buffer.length+15, first+block);
+      for (let first = start; first < stop; first += block) {
+        const end = Math.min(stop, first+block);
         const from = Math.max(first-15,0), to = Math.min(end+16,buffer.length);
         if (from > first-15 || to < end+16) scratch.fill(0);
         scratch.set(data.subarray(from,to), from-first+15);
@@ -230,7 +254,9 @@
       }
     }
     const truePeak = peak ? 20*Math.log10(peak) : null;
-    return includeSpectrum ? {truePeak,spectrum:yield* spectrum(buffer)} : {truePeak};
+    return includeSpectrum
+      ? {truePeak,spectrum:yield* spectrum(buffer,startFrame,endFrame-startFrame)}
+      : {truePeak};
   }
 
   function mastering(buffer) {
@@ -242,8 +268,8 @@
 
   // Long renders can yield to the editor without copying an entire song
   // into a second execution context. A closed panel can abandon its scan.
-  async function masteringAsync(buffer, live = () => true, includeSpectrum = true) {
-    const scanMix = scan(buffer,includeSpectrum);
+  async function masteringAsync(buffer, live = () => true, includeSpectrum = true, startFrame, endFrame) {
+    const scanMix = scan(buffer,includeSpectrum,startFrame,endFrame);
     let last = performance.now();
     while (live()) {
       const result = scanMix.next();
@@ -256,5 +282,5 @@
     return null;
   }
 
-  window.KFMeter = Object.freeze({loudness, bands, mastering, masteringAsync});
+  window.KFMeter = Object.freeze({loudness, bands, bassFilter, mastering, masteringAsync});
 })();

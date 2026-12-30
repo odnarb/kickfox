@@ -28,12 +28,18 @@
         if(m.mix.monitor!==0)throw Error('Monitor correction leaked into a render')
         reply.frames=Math.max(...m.mix.tracks.map(t=>Math.round(t.start*48000)+
           Math.round(t.out*48000)-Math.round(t.in*48000)))
+        if(m.firstFrame!==undefined){
+          if(m.firstFrame<0||m.frameCount<1||m.firstFrame+m.frameCount>reply.frames)
+            throw Error('Invalid render region')
+          window.lastWindow={firstFrame:m.firstFrame,frameCount:m.frameCount}
+          reply.frames=m.frameCount
+        }
         reply.channels=2
         // A calibration signal with adjustable master level lets the editor
         // exercise its loudness feedback loop independently of the mixer.
         data=new Float32Array(2*reply.frames)
         const gain=(m.mix.limit ? .12 : .09)*10**(m.mix.master/20)
-        for(let i=0;i<data.length;++i)data[i]=(i%48<24?gain:-gain)
+        for(let i=0;i<data.length;++i)data[i]=(((m.firstFrame||0)+i%reply.frames)%48<24?gain:-gain)
       }
       listeners.sharedbufferreceived({getBuffer:()=>data.buffer,additionalData:reply})
       return

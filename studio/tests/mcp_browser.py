@@ -102,6 +102,23 @@ async def exercise(page, server, sdk):
     assert await state("lastRender.tracks[0].fadeOut===1 && lastRender.tracks[1].fadeIn===1")
     assert await state("!incoming && !proposal && !engine.playing") and await state("mix") == original
     assert (await call("get_session")) == snapshot
+    span = dict(revision=revision, start=17, end=18)
+    before = await call("measure_region", **span)
+    assert await state("lastWindow.firstFrame===17*48000-16 && lastWindow.frameCount===48032")
+    assert before["start"] == 17 and before["end"] == 18 and before["correlation"] == 1
+    after_edits = await call("measure_region", **span, edits=edits)
+    assert abs(before["rms"] - after_edits["rms"] - 3) < .01
+    assert after_edits["edits"] == candidate["edits"]
+    isolated = await call("measure_track", **span, track=ids[0], edits=edits)
+    assert await state("lastRender.master===0 && !lastRender.limit && !lastRender.tracks[0].mute && lastRender.tracks[1].mute")
+    assert isolated["stage"] == "isolated" and isolated["track"] == ids[0]
+    pair = await call("compare_tracks", **span, track=ids[0], other=ids[1])
+    assert pair["correlation"] == 1 and abs(pair["sumVsPowerDb"] - 3.01) < .01
+    assert all(s not in str([before, isolated, pair]) for s in ["Foxfire", "Arc Relay", ".mp3", server.token])
+    invalid = await sdk.call_tool("measure_region", dict(span, end=36))
+    assert invalid.isError and "INVALID_REGION" in invalid.content[0].text
+    assert await state("!incoming && !proposal && !engine.playing") and await state("mix") == original
+    print("Region, isolated track and pair analysis passed on bounded calibration buffers.")
     print("Preview measured the candidate privately, without playback or staging.")
     offer = await proposal("demo-1")
     assert offer["status"] == "staged" and not offer["duplicate"]
@@ -133,6 +150,8 @@ async def exercise(page, server, sdk):
     assert after["revision"] != revision and [track["id"] for track in after["tracks"]] == ids
     stale = await sdk.call_tool("measure_mix", {"revision":revision})
     assert stale.isError and "revision" in stale.content[0].text.lower()
+    stale = await sdk.call_tool("measure_region", span)
+    assert stale.isError and "STALE_REVISION" in stale.content[0].text
     stale = await sdk.call_tool("measure_preview", {"revision":revision, "edits":edits})
     assert stale.isError and "revision" in stale.content[0].text.lower()
     committed = await call("measure_mix", revision=after["revision"])

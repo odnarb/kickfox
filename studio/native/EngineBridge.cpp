@@ -74,14 +74,12 @@ void EngineBridge::commit(const String& key) {
     loading.clear();
 }
 
-void EngineBridge::render(int id, Session s) {
+void EngineBridge::render(int id, Session s, RenderRange range) {
     require(!worker.valid(), "Wait for the current render to finish.");
-    bounce = allocate(id, s.end, 2);
+    bounce = allocate(id, range.frameCount, 2);
     cancelled = false;
-    worker = std::async(std::launch::async, [this, s = std::move(s), data = bounce.data] {
-        Mixer mixer(s.mix);
-        for (int n = 0; n < s.end && !cancelled; n += 4096)
-            mixer.process(data+n, data+s.end+n, std::min(s.end-n, 4096), n, nullptr);
+    worker = std::async(std::launch::async, [this, range, s = std::move(s), data = bounce.data] {
+        require(renderRange(s, range, data, data + range.frameCount, cancelled), "Render cancelled.");
     });
 }
 
@@ -115,7 +113,9 @@ void EngineBridge::dispatch(const var& request) {
                 else it = sources.erase(it);
             }
         } else if (op == "render") {
-            return render(id, parseSession(request, sources, true));
+            auto session = parseSession(request, sources, true);
+            const auto range = parseRenderRange(request, session.end);
+            return render(id, std::move(session), range);
         } else if (op == "play" || op == "update" || op == "seek") {
             const int frame = op == "update" ? -1 : integer(request["frame"], 0, maxFrames);
             if (op != "seek") current = parseSession(request, sources, false);

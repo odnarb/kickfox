@@ -147,6 +147,9 @@ async function act(b){
     case 'fillMeasure':
       request='Measure the current mix. Report integrated LUFS, sample peak, estimated true peak and tonal balance. Leave the mix unchanged.'
       $('#request').value=request;$('#request').focus();break
+    case 'fillRegion':
+      request='Inspect the passage from '+range[0]+' to '+Math.min(range[0]+60,range[1])+' seconds. Check peaks, dynamics and mono compatibility. If clips overlap, compare their bass and possible cancellation. Leave the mix unchanged.'
+      $('#request').value=request;$('#request').focus();break
     case 'copyCodex':await copyCodexPrompt();break
     case 'mastering':await openMastering();break
     case 'send':await sendRequest();break

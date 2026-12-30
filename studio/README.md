@@ -14,7 +14,21 @@ Open **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the adjacent editor reso
 
 To build from source, use Windows x64, Visual Studio 2019 or newer with the C++ desktop workload and a Windows SDK, Git, CMake 3.22+ and Python 3.9+. From the repository root run `python studio/build_windows.py`. The first configuration fetches pinned JUCE and Microsoft WebView2 SDK sources. The script also detects CMake under the Android SDK when it is missing from PATH. CMake accepts local source trees through `FETCHCONTENT_SOURCE_DIR_JUCE` and `FETCHCONTENT_SOURCE_DIR_WEBVIEW2`.
 
-The build runs native mixer and transport tests plus two hidden WebView2 runs, one direct and one with the helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. Neither test opens an audio device or grants MCP access. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
+The build runs native mixer, transport and render tests plus two hidden WebView2 runs, one direct and one with the helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. Neither test opens an audio device or grants MCP access. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
+
+## Portable engine
+
+The C++17 `kickfox_engine` target builds without a window, WebView2, Python, the device drivers or a running audio interface. It links the JUCE audio basics module. It accepts decoded 48 kHz PCM and mix settings. The full desktop app, device selection and Codex launcher still require Windows x64. The headless build does not open a saved project or start a Linux editor.
+
+Use CMake 3.22+, Git and a C/C++ toolchain. On Linux also install pkg-config. Run from the repository root in a separate build folder. On Windows use a Visual Studio x64 toolchain.
+
+```sh
+cmake -S studio/native -B .work/engine -DKICKFOX_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build .work/engine --config Release --parallel 2
+ctest --test-dir .work/engine -C Release --output-on-failure
+```
+
+CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFETCHCONTENT_SOURCE_DIR_JUCE=/absolute/path/to/JUCE` at configure time with the matching checkout. The three tests cover mixing, transport with simulated capture, and rendering. The last one checks exact equality between a full render and short windows, including the compressor history and a room tail after the input stops.
 
 ### Audio path
 
@@ -64,12 +78,18 @@ The latest draft uses the local WebView2 profile when available. Save a **.kickf
 | Quick tools | A rules-based pass examines source RMS, peak, frequency balance, overlap and track labels. It can balance layers, blend adjacent sections, adjust dynamics, pan and room, and set master headroom. |
 | AI engineer · copy and paste | Write a request and press the copy button. Review the generated instructions and paste them into Codex or ChatGPT. Paste the JSON response back into Studio and choose **Preview AI edits**. |
 | AI engineer · Codex chat | Open **Connect-Codex.cmd** once for setup. In Studio, enable the song, type a request and press **Send**. Ask follow-up questions while connected. Review measured changes, then audition, adjust or dismiss them. |
-| External Codex · MCP | Use **Copy prompt** for a separate local CLI client. The four Studio tools can inspect the mix, measure the current song or a candidate, and stage edits. |
+| External Codex · MCP | Use **Copy prompt** for a separate local CLI client. The seven Studio tools can inspect the session, measure the mix or a proposed change, analyze sections, isolate or compare tracks, and stage edits. |
 | AI engineer · local model | Start the optional desktop helper with an installed local Ollama text model. Choose the model and submit your request. No model is bundled or downloaded. |
 
 Try “make the bass heavier,” “soften the high frequencies,” “give the piano more space,” “pan track 2 left 25%,” or “fade out 2s.” Instrument-specific space needs an identifiable separate part. For compound requests use **AI engineer**. With a specific artistic goal, mention what should remain untouched.
 
 For a pasted or local request the model receives your typed instruction, anonymous track IDs, role hints, numeric settings, timing and whole-source measurements. It does not hear the audio. Review free text before sharing it. The Studio proposal interface accepts bounded changes to mix controls and fades. Its tools cannot run commands, delete clips, commit edits, export files or transfer audio. Other permissions granted to a client are separate. Untrusted responses are parsed as data. Listen before accepting any suggestion.
+
+### Inspect a passage
+
+Enable Codex for the song, select a range and choose **Inspect selected range** before your first message. For ranges longer than a minute the starter selects the first 60 seconds for analysis. You can also type a time interval in any follow-up. Ask for the current and proposed levels over the same passage. Expand **Section readings** for the measurements from that turn. **At request** records the mix at the time of the question. Numbered trials distinguish different candidate edits. **Offered** identifies the one submitted for review.
+
+The chat keeps up to 30 recent turns in memory for the open connection. Disconnecting clears them from Studio. They are excluded from project saves. See [measurement semantics and limits](MCP-SETUP.md#read-a-section).
 
 ## Optional Windows launcher
 
@@ -126,6 +146,8 @@ studio\.venv\Scripts\python.exe studio\verify.py
 The portable tests use an isolated WebView2 test double that acknowledges native messages and returns a calibration signal. They exercise selection, editing, session persistence, handoff, encoders, permission checks, the official MCP SDK and rejection of launches outside the desktop host. The test double is excluded from the editor package. Real playback, render fidelity and Windows driver behavior require the native checks. The optional `--player` switch checks the player import path with the test WAV after `npm run preview:build`.
 
 The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order, metering, mastering, chat and preview parity. It drives the app-server protocol against a simulated subprocess and the editor with a scripted assistant. Real Windows account access and model quality require a live test. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
+
+**UI review gallery** — With the test requirements and Chromium installed, run `python studio/tests/ui_gallery.py` from the root. The script opens a fresh Chromium context with a simulated desktop host. It writes PNGs and a JSON manifest with five scripted chat turns to `.work/ui-gallery`. Pass `--output` to use a separate empty folder. It uses test signals and the bundled demo, with a calibration tone standing in for rendered audio. It never reads a user's chat history, opens their project or contacts a model. Share the PNGs and manifest for UI review. Use the native tests for audio quality.
 
 **Next acceptance run** — Use the Windows app with a real output device. Enable Codex for the demo, request the two fades in [MCP-SETUP.md](MCP-SETUP.md), compare A and B at matched levels, keep one adjustment and undo it. Render the restored mix and verify the 35-second file. Then repeat with two of your own sections.
 

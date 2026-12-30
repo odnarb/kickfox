@@ -10,7 +10,7 @@ from mcp.client.stdio import stdio_client
 
 async def inspect_mix(client):
     tools = {tool.name for tool in (await client.list_tools()).tools}
-    if tools != {"get_session", "measure_mix", "measure_preview", "propose_mix"}:
+    if tools != {"get_session", "measure_mix", "measure_preview", "measure_region", "measure_track", "compare_tracks", "propose_mix"}:
         raise RuntimeError("Unexpected Studio tool list. Check the installed server.")
 
     async def read(method, args):
