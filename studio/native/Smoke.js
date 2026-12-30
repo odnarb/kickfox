@@ -6,11 +6,30 @@
             if (predicate()) return
             await new Promise(resolve => setTimeout(resolve, 50))
         }
-        throw Error(reason)
+        throw Error(reason+' · '+document.querySelector('#dialog')?.innerText?.slice(0,400))
     }
     try {
         await until(() => ready && !document.querySelector('#app').inert, 'Demo failed to open')
         check(engine.native && !engine.playing && engine.position === 14, 'Wrong audio backend or initial transport')
+        const click = selector => document.querySelector(selector).click()
+        const closePanel=async()=>{const closed=new Promise(done=>dialog.addEventListener('close',done,{once:true}));dialog.close();await closed}
+        click('#productionActions [data-act=record]')
+        await until(() => document.querySelector('#audioDriver')?.disabled===false, 'Recording panel did not initialize')
+        check(document.querySelector('#deviceApply').disabled, 'Recording must require explicit input')
+        await closePanel()
+        await openAudioSettings()
+        check(document.querySelector('#audioBuffer').options.length>=8, 'Missing audio buffer selection')
+        await closePanel()
+        click('#productionActions [data-act=compose]')
+        check(document.querySelector('#c-voice') && !engine.playing, 'Could not open composer')
+        await closePanel()
+        await new Promise(resolve => setTimeout(resolve, 160))
+        click('#productionActions [data-act=produce]')
+        click('[data-tool=finish]')
+        click('#processGo')
+        await until(() => proposal?.measurement, 'Native mastering did not finish')
+        check(!engine.playing && proposal.mix.limit && proposal.measurement.b.peak<=-0.99, 'Unsafe master or automatic playback')
+        proposalFinish(false)
         const full = await engine.render({...mix, monitor:-12})
         check(full.length === 1680000 && full.numberOfChannels === 2 && full.sampleRate === 48000, 'Wrong render size')
         const rough = KFMeter.loudness(full)

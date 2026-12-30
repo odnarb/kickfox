@@ -18,7 +18,7 @@ async function draft(action,value){
 }
 function serial(portable){
   const needed=new Set([mix,...project.versions.map(x=>x.mix)].flatMap(m=>m.tracks.map(t=>t.media)))
-  const files=Array.from(media).filter(([k])=>needed.has(k)).map(([key,m])=>({key,name:m.name,bytes:portable?base64(new Uint8Array(m.raw)):m.raw}))
+  const files=Array.from(media).filter(([k])=>needed.has(k)).map(([key,m])=>({key,name:m.name,...(m.pattern?{pattern:m.pattern}:{}),bytes:portable?base64(new Uint8Array(m.raw)):m.raw}))
   const obj={...project,mix,selection,reference,range,loop,files,savedAt:new Date().toISOString()}
   return obj
 }
@@ -58,7 +58,7 @@ async function openSnapshot(o){
   for(const f of o.files){
     const raw=f.bytes instanceof ArrayBuffer?f.bytes:rawData(f.bytes)
     if(!validID(f.key)||files.has(f.key)||typeof f.name!=='string'||(total+=raw.byteLength)>192*1024**2)throw Error('Project media cannot be restored in this build.')
-    const buffer=await engine.decode(raw);files.set(f.key,{name:f.name,raw,buffer,stats:measure(buffer)})
+    const buffer=await engine.decode(raw);files.set(f.key,{name:f.name,raw,buffer,stats:measure(buffer),...(f.pattern!=null?{pattern:KFInstrument.validate(f.pattern)}:{})})
   }
   validate(o.mix,files)
   o.versions.forEach(v=>{if(typeof v.name!=='string')throw Error('Invalid version.');validate(v.mix,files)})
@@ -73,7 +73,7 @@ async function openSnapshot(o){
 }
 function projectMenu(){
   modal('Project','<form id="projectForm"><div class="two">'+field('Song title','title',project.name)+field('Artist','artist',project.artist)+'</div><div class="actions">'+btn('rename','check','Update credits','line')+'</div></form>'+
-  '<div class="menu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Drafts stay in this Studio profile. Save a project file before changing devices or switching launchers.</p>')
+  '<div class="menu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('produce','blocks','Production tools')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Drafts stay in this Studio profile. Save a project file before changing devices or switching launchers.</p>')
 }
 async function replaceSession(fn){
   if(dirty&&!confirm('Replace this working draft? Save a project file first to keep it.'))return
@@ -110,7 +110,7 @@ function stopFile(){if(auditionSource){auditionSource.stop();auditionSource=null
 async function prepareImports(list){
   canEdit()
   engine.pause();stopFile()
-  let batch=importBatch=[],seconds=0,total=[...media.values()].reduce((v,f)=>v+f.raw.byteLength,0)
+  let batch=importBatch=[],seconds=0,total=[...activeMedia().values()].reduce((v,f)=>v+f.raw.byteLength,0)
   modal('Import audio','<p id="importProgress">Reading audio on this device…</p>')
   for(let f of [...list].slice(0,32)){
     if(importBatch!==batch||!dialog.open)return
@@ -118,7 +118,7 @@ async function prepareImports(list){
     try{
       if(f.size>96*1024**2||f.size+total>192*1024**2)throw Error('Too large for this local session.')
       const raw=await f.arrayBuffer()
-      if([...media.values(),...batch].some(m=>m.raw&&sameBytes(m.raw,raw)))throw Error('Identical audio already loaded. Duplicate the clip to reuse it.')
+      if([...activeMedia().values(),...batch].some(m=>m.raw&&sameBytes(m.raw,raw)))throw Error('Identical audio already loaded. Duplicate the clip to reuse it.')
       const buffer=await engine.decode(raw)
       if(buffer.duration<.01||buffer.duration>1200||seconds+buffer.duration>1800)throw Error('Use shorter source files in this preview.')
       const stats=measure(buffer)
@@ -142,7 +142,7 @@ function place(){
   const files=importBatch.filter(x=>!x.error),fresh=!mix.tracks.length||!!$('#fresh')?.checked,mode=$('#mode').value
   const tracks=fresh?[]:copy(mix.tracks),overlap=Number(getField('overlap'))
   if(!Number.isFinite(overlap)||overlap<0)throw Error('Use a positive overlap or zero.')
-  if(files.length+tracks.length>64||files.length+(fresh?0:media.size)>64)throw Error('Use up to 64 clips and sources per song.')
+  if(files.length+tracks.length>64||files.length+(fresh?0:activeMedia().size)>64)throw Error('Use up to 64 clips and sources per song.')
   let cursor=(fresh?0:dur()),newID
   for(const f of files){
     if(mode==='seq'&&tracks.length&&overlap>=Math.min(f.buffer.duration,span(tracks[tracks.length-1])))throw Error('Choose an overlap shorter than both clips.')
@@ -223,8 +223,8 @@ function rememberPass(p){
 }
 function validPasses(list){
   if(!Array.isArray(list))return []
-  return list.slice(0,20).filter(p=>typeof p?.name==='string'&&Array.isArray(p.changes)&&p.changes.length<=650&&p.changes.every(c=>{
-    if(c?.track===null?!['master','limit'].includes(c.key):!validID(c?.track)||!['gain','pan','space','compress','low','mid','high','fadeIn','fadeOut'].includes(c.key))return false
+  return list.slice(0,20).filter(p=>typeof p?.name==='string'&&Array.isArray(p.changes)&&p.changes.length<=710&&p.changes.every(c=>{
+    if(c?.track===null?!['master','limit'].includes(c.key):!validID(c?.track)||!['gain','pan','space','compress','low','mid','high','fadeIn','fadeOut','start'].includes(c.key))return false
     const [l,h]=bounds[c.key]||[0,1200]
     return [c.before,c.after].every(v=>c.key==='limit'?typeof v==='boolean':Number.isFinite(v)&&v>=l&&v<=h)
   }))
@@ -248,6 +248,7 @@ function toggleOne(j){
   if(!item||![c.before,c.after].includes(item[c.key]))throw Error('Setting was changed separately.')
   item[c.key]=item[c.key]===c.before?c.after:c.before
   if(c.track&&item.fadeIn+item.fadeOut>span(item)+1e-6)throw Error('That fade conflicts with the current clip length.')
+  if(c.key==='start'&&end(item)>1200)throw Error('Move the clip earlier to keep it inside the timeline.')
   commit('adjust '+names[c.key],next)
   revisit(i)
 }

@@ -1,17 +1,21 @@
 @echo off
 setlocal
 title Kickfox Studio
+if exist "%~dp0.venv\Scripts\python.exe" (
+    "%~dp0.venv\Scripts\python.exe" -I -B "%~dp0bridge.py"
+    goto end
+)
 where py.exe >nul 2>&1
 if not errorlevel 1 (
-    py -3 -I "%~dp0bridge.py"
+    py -3 -I -B "%~dp0bridge.py"
     goto end
 )
 where python.exe >nul 2>&1
 if not errorlevel 1 (
-    python -I "%~dp0bridge.py"
+    python -I -B "%~dp0bridge.py"
     goto end
 )
-echo Python 3 was not found. Open builds\Kickfox-Studio\Kickfox-Studio.exe to edit without the helper.
+echo Python 3 was not found. Open Kickfox-Studio.exe to edit without the helper.
 pause
 exit /b 1
 :end

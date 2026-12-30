@@ -80,11 +80,26 @@ function redraw(){
   drawAside();drawFoot();drawOverview();updateHead()
 }
 function sync(){normalize();engine.update(audible(),live());redraw()}
+// Count only media that will be serialized. Previous pattern renders can
+// still be undone, but must not exhaust active source slots or native memory.
+function activeMedia(working=mix){
+  const keys=new Set([working,...project.versions.map(v=>v.mix)].flatMap(v=>v.tracks.map(t=>t.media)))
+  return new Map(Array.from(keys,key=>[key,media.get(key)]))
+}
+function refreshMedia(){
+  const active=activeMedia()
+  if(media.size>active.size){
+    const keep=new Set(active.keys())
+    for(const h of [...historyBack,...historyAhead])for(const t of h.mix.tracks)keep.add(t.media)
+    for(const key of media.keys())if(!keep.has(key)){media.delete(key);engine.buffers.delete(key)}
+  }
+  if(engine.native)engine.retainSources(new Set(Array.from(active.values(),f=>f.buffer)))
+}
 function commit(title,next,sel=selection){
   canEdit()
   if(JSON.stringify(mix)===JSON.stringify(next))return
   historyBack.push({title,mix,selection}); if(historyBack.length>100)historyBack.shift()
-  mix=next;advanceRevision();selection=sel;historyAhead=[];if(!dur())engine.pause()
+  mix=next;advanceRevision();selection=sel;historyAhead=[];refreshMedia();if(!dur())engine.pause()
   sync();saveSoon()
 }
 function edit(title,fn,sel){const n=copy(mix);fn(n,n.tracks.find(t=>t.id===selection));commit(title,n,sel)}
@@ -93,6 +108,7 @@ function historyMove(undo){
   const src=undo?historyBack:historyAhead,dst=undo?historyAhead:historyBack
   if(!src.length)return
   const back=src.pop();dst.push({title:back.title,mix,selection});mix=back.mix;advanceRevision();selection=back.selection
+  refreshMedia()
   if(!dur())engine.pause()
   sync();saveSoon();tip((undo?'Undid ':'Redid ')+back.title)
 }

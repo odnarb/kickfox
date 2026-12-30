@@ -19,23 +19,40 @@
     const reply={id:m.id,ok:true}
     if(m.op==='allocate'||m.op==='render'){
       let data
-      if(m.op==='allocate')data=new Float32Array(m.frames*m.channels)
+      if(m.op==='allocate'){
+        data=new Float32Array(m.frames*m.channels)
+        window.lastUpload={key:m.key,frames:m.frames,channels:m.channels,data}
+      }
       else{
         window.lastRender=m.mix
         if(m.mix.monitor!==0)throw Error('Monitor correction leaked into a render')
         reply.frames=Math.max(...m.mix.tracks.map(t=>Math.round(t.start*48000)+
           Math.round(t.out*48000)-Math.round(t.in*48000)))
         reply.channels=2
-        // A fixed pair of non-silent levels exercises the comparison UI,
-        // project round trip and encoders independently of the Windows mixer.
+        // A calibration signal with adjustable master level lets the editor
+        // exercise its loudness feedback loop independently of the mixer.
         data=new Float32Array(2*reply.frames)
-        const gain=m.mix.limit ? .12 : .09
+        const gain=(m.mix.limit ? .12 : .09)*10**(m.mix.master/20)
         for(let i=0;i<data.length;++i)data[i]=(i%48<24?gain:-gain)
       }
       listeners.sharedbufferreceived({getBuffer:()=>data.buffer,additionalData:reply})
       return
     }
     switch(m.op){
+      case 'audioSettings':
+        Object.assign(reply,{asio:!!m.asio,inputs:['Test'],outputs:[],buffer:0,input:'Test'})
+        break
+      case 'configureAudio':case 'recordCancel':break
+      case 'recordStart':window.lastCapture=m;break
+      case 'recordStatus':Object.assign(reply,{frames:4800,levels:[.25,.5]});break
+      case 'recordStop':{
+        // Planar shared buffer for a two-input take. No hardware access.
+        const data=new Float32Array(9600)
+        data.fill(.25,0,4800);data.fill(-.5,4800)
+        Object.assign(reply,{frames:4800,channels:2})
+        listeners.sharedbufferreceived({getBuffer:()=>data.buffer,additionalData:reply})
+        return
+      }
       case 'devices':Object.assign(reply,{names:[],selected:''});break
       case 'device':case 'retain':case 'commit':break
       case 'pause':running=false;break

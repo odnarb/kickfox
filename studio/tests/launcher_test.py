@@ -1,6 +1,8 @@
 """Exercise the Windows launcher without opening a window, port or real project."""
 from contextlib import ExitStack, redirect_stdout
 import io
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +11,37 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bridge
+
+
+class HelperLayoutTests(unittest.TestCase):
+    def test_source_and_distributed_helpers_find_the_same_audio_host(self):
+        # Reproduce -I startup from an unrelated working directory, without running
+        # the application, installing packages or touching an actual registration.
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp, "test checkout")
+            package = checkout / "builds" / "Kickfox-Studio"
+            package.mkdir(parents=True)
+            (package / "Kickfox-Studio.exe").touch()
+            (package / "Kickfox-Studio.html").touch()
+            for folder in (checkout / "studio", package):
+                folder.mkdir(exist_ok=True)
+                for name in ("setup_codex.py", "bridge.py", "production.py", "stems.py"):
+                    shutil.copyfile(source / name, folder / name)
+                probe = """
+from pathlib import Path
+import runpy, sys
+kit, binary = (Path(arg).resolve() for arg in sys.argv[1:])
+setup = runpy.run_path(str(kit / "setup_codex.py"))
+bridge = runpy.run_path(str(kit / "bridge.py"))
+assert bridge["NATIVE"] == setup["NATIVE"] == binary / "Kickfox-Studio.exe"
+assert bridge["production"].EFFECT_HOST == binary / "Kickfox-Effects.exe"
+assert bridge["production"].PYTHON == setup["PYTHON"] == kit / ".venv" / "Scripts" / "python.exe"
+assert setup["SERVER"] == kit / "kickfox_mcp.py"
+"""
+                with self.subTest(layout=folder.name):
+                    subprocess.run([sys.executable, "-I", "-B", "-c", probe, folder, package],
+                                   cwd=temp, check=True)
 
 
 class LauncherTests(unittest.TestCase):

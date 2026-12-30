@@ -1,0 +1,68 @@
+dialog.compose { width:min(1090px,96vw);max-height:95dvh }
+.compose .dlgBody { padding:16px 22px 18px }
+.compose .dlgHead { z-index:5;padding-block:9px }
+#composer { --key:78px;--rail:0px;--accent:var(--aqua);font-size:13px }
+#composer label { margin:0;gap:5px;color:var(--muted);font-size:12px }
+#composer input[type=number],#composer select { height:33px;padding:4px 8px;font:13px var(--mono) }
+#composer input[type=number] { width:76px }
+#composer select { width:auto;font-family:var(--face) }
+#composer button { height:32px }
+#composer button svg { flex:none }
+#composer button.primary { height:38px }
+#composer small { max-width:285px;font:12px/1.45 'Segoe UI',sans-serif;color:var(--muted);margin-left:auto }
+#composer strong { min-width:75px;color:var(--aqua);font-size:13px }
+.c-strip,.c-controls,#c-importer { display:flex;gap:10px;align-items:center;flex-wrap:wrap }
+.c-strip+.c-strip { margin-top:12px }
+.c-controls { gap:12px;align-self:flex-end }
+.c-controls:last-child { margin-left:auto;gap:2px }
+#composer .c-controls .line { color:#160e12;background:var(--fire);border:0;min-width:90px }
+.c-nav { background:var(--shade);padding:8px 10px;gap:5px;border-radius:9px 9px 0 0;border:1px solid var(--outline) }
+#c-clock { font:14px var(--mono);color:var(--fire);margin:0 7px 0 auto }
+#c-board { position:relative;isolation:isolate;background:#0c1427;border:1px solid var(--outline);border-top:0;user-select:none }
+#c-rows { height:clamp(192px,33vh,330px);overflow:auto;position:relative;scrollbar-width:thin;scrollbar-color:#425477 #0b1325 }
+#c-rows:focus-visible { outline:1px solid var(--aqua) }
+#c-beats,.c-row { display:grid;grid-template-columns:var(--key) minmax(0,1fr) }
+#c-beats { margin-right:var(--rail);height:26px }
+#c-beats span { color:var(--soft);font:12px/26px var(--mono);text-align:center }
+#c-beats>div { display:flex }
+#composer #c-beats button { min-width:0;flex:1;padding:0;height:26px;justify-content:flex-start;font:12px var(--mono);color:var(--soft) }
+#composer #c-beats button:hover { color:white;background:var(--hi) }
+#c-head { position:absolute;top:24px;bottom:0;width:1px;background:var(--fire);z-index:3;pointer-events:none }
+#c-head:before { content:'';position:absolute;top:-5px;left:-4px;border:5px solid transparent;border-top-color:var(--fire) }
+.c-row { height:23px }
+#composer .c-row>button { border-radius:0;padding:0;height:100%;font:12px var(--mono);border-bottom:1px solid var(--shade);background:#304265;color:white }
+#composer .sharp>button { background:#15203b;color:var(--muted);border-right:10px solid #304265 }
+#composer .c-row>button:hover,#composer .c-row>button:focus-visible { background:var(--aqua);color:#091227 }
+.c-row>div { position:relative;cursor:crosshair;touch-action:none;background-color:#17233c;background-image:linear-gradient(90deg,#40516e 1px,transparent 1px),linear-gradient(90deg,#293854 1px,transparent 1px);background-size:25% 100%,var(--cell) 100%;border-top:1px solid #0c1427 }
+.c-row.sharp>div { background-color:#101b31 }
+.c-row>div:hover { background-color:#20304d }
+#composer button.c-note { position:absolute;top:1px;height:calc(100% - 2px);padding:0;border:1px solid #0b1325;border-radius:4px;background:color-mix(in srgb,var(--accent) calc(40% + 60% * var(--strength)),#122138);cursor:move;color:#0c1427;min-width:4px;z-index:1 }
+#composer button.c-note.chosen { background:var(--fire);outline:1px solid #ffb79d;z-index:2 }
+.c-note i { position:absolute;right:0;top:0;height:100%;width:min(38%,10px);background:#09122740;cursor:ew-resize }
+#c-board.drums { --accent:#b09cfe }
+.drums .c-row { height:12.5% }
+.drums .c-row>div { background-image:linear-gradient(90deg,#0c1427 2px,transparent 2px),linear-gradient(90deg,#263552 25%,transparent 25%,transparent 50%,#263552 50%,#263552 75%,transparent 75%);background-size:var(--cell) 100%,100% 100% }
+#composer .drums button.c-note { cursor:pointer;border-width:2px }
+.drums .c-note i { display:none }
+.c-inspect { margin-top:12px }
+.c-inspect button,.c-automation button { align-self:flex-end }
+.c-automation,.c-actions { border-top:1px solid var(--outline);padding-top:12px }
+#c-curve { flex:1;min-width:170px;height:54px;overflow:visible;cursor:crosshair;background:linear-gradient(90deg,#263553 1px,transparent 1px) 0/25% 100%,linear-gradient(#0c1427 49%,#283955 49%,#283955 51%,#0c1427 51%);border-radius:5px;touch-action:none }
+#c-curve polyline { stroke:#ad9bff;stroke-width:2px;vector-effect:non-scaling-stroke;fill:none;pointer-events:none }
+#c-curve ellipse { fill:#ad9bff;cursor:pointer }
+#c-curve .active { fill:var(--fire) }
+.c-sound label { flex:1;min-width:90px }
+.c-sound button { align-self:flex-end }
+#c-importer { margin:14px 0 }
+#c-importer span { color:var(--muted);font-size:12px }
+@media(max-width:940px) {
+  .compose .dlgBody { padding:12px }
+  .c-strip,.c-controls { gap:6px }
+  #composer small { max-width:none }
+}
+@media(max-height:800px) {
+  .compose .dlgBody { padding-block:10px }
+  .c-strip+.c-strip,.c-inspect { margin-top:7px }
+  .c-automation,.c-actions { padding-top:7px }
+  #c-rows { height:clamp(176px,28vh,220px) }
+}

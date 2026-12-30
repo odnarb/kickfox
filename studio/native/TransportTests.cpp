@@ -58,12 +58,108 @@ void transportTest() {
     std::cout << "Session, loop, transition, seek, pause, end and meter checks passed.\n";
 }
 
-// Optional integration check. Use only an empty, zero-filled source and
-// the current Windows shared output. Never request input or set volume.
-void silentProbe() {
+void captureTest() {
+    Capture take(2, 1000);
+    float a[512], b[512];
+    std::fill_n(a, 512, .25f);
+    std::fill_n(b, 512, -.5f);
+    const float* inputs[] {a, b};
+    require(take.push(inputs, 2, 512) && take.frames() == 512, "Capture first block");
+    auto meters = take.levels();
+    require((float)meters[0] == .25f && (float)meters[1] == .5f && (float)take.levels()[0] == 0,
+            "Independent peak holds");
+    require(!take.push(inputs, 1, 512), "Dropped channel accepted");
+    b[10] = std::numeric_limits<float>::quiet_NaN();
+    require(!take.push(inputs, 2, 512) && take.frames() == 512, "Partial invalid input committed");
+    b[10] = -2.f;
+    a[0] = b[0] = 1.f;
+    require(take.push(inputs, 2, 512) && take.full(), "Last partial block");
+    auto audio = take.finish();
+    require(audio->getNumSamples() == 1000 && audio->getSample(0,511) == .25f &&
+            audio->getSample(1,511) == -.5f && audio->getSample(0,512) == 1.f &&
+            audio->getSample(1,512) == 1.f && audio->getSample(1,522) == -1.f,
+            "Multitrack alignment and clipping");
+    Capture shortTake(2, 4096);
+    require(shortTake.push(inputs, 2, 512), "Short capture");
+    auto trimmed = shortTake.finish();
+    require(trimmed->getNumSamples() == 512 && trimmed->getSample(1,10) == -1.f,
+            "Early stop should keep valid samples only");
+    Transport t;
+    Output output(t);
+    juce::var result(new juce::DynamicObject);
+    auto command = [&](const char* json) {
+        output.command(juce::JSON::parse(json), *result.getDynamicObject(), true);
+    };
+    command(R"({"op":"configureAudio","buffer":128,"asio":false})");
+    require((int)result["buffer"] == 128 && !(bool)result["active"], "No hardware at configure");
+    for (auto json : {R"({"op":"configureAudio","buffer":65})", R"({"op":"recordStart"})",
+                      R"({"op":"recordStatus"})"}) {
+        try { command(json); }
+        catch (const std::exception&) { continue; }
+        throw std::runtime_error("Invalid device command accepted.");
+    }
+    std::cout << "Multitrack alignment, meter, capture bounds and device checks passed.\n";
+}
+
+// Opt in explicitly. Capture one channel for one second, discard all samples,
+// and report only callback timing. Never write audio or monitor the input.
+void inputProbe() {
+    juce::ScopedJuceInitialiser_GUI juce;
+    std::unique_ptr<juce::AudioIODeviceType> type(
+        juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(juce::WASAPIDeviceMode::shared));
+    require(type != nullptr, "WASAPI is unavailable.");
+    type->scanForDevices();
+    const auto name = type->getDeviceNames(true)[type->getDefaultDeviceIndex(true)];
+    require(name.isNotEmpty(), "No default input available.");
+    Transport t;
+    Output output(t);
+    juce::var result(new juce::DynamicObject);
+    auto settings = juce::JSON::parse(R"({"op":"configureAudio","buffer":0,"asio":false})");
+    settings.getDynamicObject()->setProperty("input", name);
+    output.command(settings, *result.getDynamicObject(), false);
+    output.command(juce::JSON::parse(R"({"op":"recordStart","armed":[1],"capacity":48000})"),
+                   *result.getDynamicObject(), false);
+    auto status = juce::JSON::parse(R"({"op":"recordStatus"})");
+    const auto start = GetTickCount64();
+    while (GetTickCount64() - start < 3000) {
+        MSG msg;
+        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        output.command(status, *result.getDynamicObject(), false);
+        require(!(bool)result["interrupted"], "Input interrupted.");
+        if ((bool)result["full"]) {
+            auto take = output.stopRecording();
+            const int frames = take->getNumSamples();
+            take->clear();
+            take.reset();
+            require(frames == 48000, "Wrong input length.");
+            std::cout << "Discarded 48000 input frames. Driver input latency "
+                      << (int)result["inputLatency"]/48.0 << " ms.\n";
+            return;
+        }
+        Sleep(10);
+    }
+    throw std::runtime_error("No input callback received.");
+}
+
+// Optional, output-only integration check. Never request input or set volume.
+void silentProbe(bool asio) {
     juce::ScopedJuceInitialiser_GUI juce;
     Transport t;
     Output output(t);
+    juce::var result(new juce::DynamicObject);
+    auto settings = juce::JSON::parse(R"({"op":"audioSettings"})");
+    settings.getDynamicObject()->setProperty("asio", asio);
+    if (asio) {
+        output.command(settings, *result.getDynamicObject(), false);
+        auto names = result["outputs"];
+        require(names.size() > 0, "No ASIO devices found.");
+        auto config = juce::JSON::parse(R"({"op":"configureAudio","asio":true,"buffer":0})");
+        config.getDynamicObject()->setProperty("output", names[0]);
+        output.command(config, *result.getDynamicObject(), false);
+    }
     output.open();
     Session silence;
     silence.end = 48000;
@@ -80,7 +176,11 @@ void silentProbe() {
         if (t.poll(m)) {
             require(m.left == 0 && m.right == 0, "Expected silence");
             if (m.frame == silence.end && !m.playing) {
-                std::cout << "WASAPI processed 48000 silent stereo frames.\n";
+                output.command(settings, *result.getDynamicObject(), false);
+                std::cout << result["driver"].toString() << " processed 48000 silent stereo frames. "
+                          << (int)result["actualBuffer"] << " samples, output latency "
+                          << (int)result["outputLatency"] / 48.0 << " ms, xruns "
+                          << (int)result["xruns"] << " (-1 = unavailable).\n";
                 return;
             }
         }
@@ -92,8 +192,10 @@ void silentProbe() {
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 2 && std::string(argv[1]) == "--silent-output") silentProbe();
-        else transportTest();
+        if (argc == 2 && std::string(argv[1]) == "--silent-output") silentProbe(false);
+        else if (argc == 2 && std::string(argv[1]) == "--silent-asio") silentProbe(true);
+        else if (argc == 2 && std::string(argv[1]) == "--test-default-input") inputProbe();
+        else { transportTest(); captureTest(); }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

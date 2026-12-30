@@ -1,60 +1,184 @@
 #include "Output.h"
-#include <stdexcept>
+#include "Session.h"
 
 namespace kf {
-using Driver = std::unique_ptr<juce::AudioIODeviceType>;
-using Mode = juce::WASAPIDeviceMode;
+using namespace juce;
+namespace {
+using Mode = WASAPIDeviceMode;
+using Driver = std::unique_ptr<AudioIODeviceType>;
 
-juce::StringArray Output::names() {
-    Driver type(juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(Mode::shared));
-    if (!type) return {};
-    type->scanForDevices();
-    return type->getDeviceNames();
+Driver scan(bool asio, Mode mode = Mode::shared) {
+    Driver type(asio ? AudioIODeviceType::createAudioIODeviceType_ASIO()
+                     : AudioIODeviceType::createAudioIODeviceType_WASAPI(mode));
+    if (type) type->scanForDevices();
+    return type;
+}
+
+Array<var> list(const StringArray& names) {
+    Array<var> a;
+    for (auto& name : names) a.add(name);
+    return a;
+}
+}
+
+StringArray Output::names() {
+    auto type = scan(false);
+    return type ? type->getDeviceNames() : StringArray{};
+}
+
+void Output::selectOutput(const String& name) {
+    require(!capture, "Finish recording before switching devices.");
+    close();
+    asio = false;
+    selected = name;
 }
 
 void Output::open() {
+    require(!capture, "Finish recording before starting playback.");
     if (device && device->isPlaying() && !interrupted) return;
     close();
+    start({});
+}
+
+void Output::start(const BigInteger& inputs) {
+    const bool recording = !inputs.isZero();
     for (auto mode : {Mode::sharedLowLatency, Mode::shared}) {
-        Driver type(juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(mode));
+        if (asio && mode == Mode::shared) break;
+        auto type = scan(asio, mode);
         if (!type) continue;
-        type->scanForDevices();
-        auto outputs = type->getDeviceNames();
-        auto name = selected.isNotEmpty() ? selected : outputs[type->getDefaultDeviceIndex(false)];
+        const auto outputs = type->getDeviceNames();
+        const auto name = selected.isNotEmpty() ? selected : outputs[type->getDefaultDeviceIndex(false)];
         if (name.isEmpty() || !outputs.contains(name)) continue;
-        std::unique_ptr<juce::AudioIODevice> next(type->createDevice(name, {}));
+        const auto source = recording ? (asio ? name : input) : String{};
+        if (recording && !type->getDeviceNames(true).contains(source)) continue;
+        std::unique_ptr<AudioIODevice> next(type->createDevice(name, source));
         if (!next) continue;
-        juce::BigInteger channels;
+        if (recording && inputs.getHighestBit() >= next->getInputChannelNames().size()) continue;
+        BigInteger channels;
         channels.setRange(0, 2, true);
-        const int block = mode == Mode::sharedLowLatency ? 256 : 0;
-        if (next->open({}, channels, rate, block).isNotEmpty() ||
+        const int block = buffer ? buffer : (!asio && mode == Mode::sharedLowLatency ? 256 : 0);
+        if (next->open(inputs, channels, rate, block).isNotEmpty() ||
             next->getCurrentSampleRate() != rate ||
+            next->getActiveInputChannels() != inputs ||
             next->getActiveOutputChannels().countNumberOfSetBits() < 2) continue;
         driver = std::move(type);
         device = std::move(next);
         driver->addListener(this);
         device->start(this);
         if (device->isPlaying()) return;
-        close();
+        stopDevice();
+        interrupted = false;
     }
-    throw std::runtime_error("Cannot open a stereo 48 kHz output. Check the headphones menu and Windows sound settings.");
+    throw std::runtime_error(recording
+        ? "Cannot record at 48 kHz. Check input permission, armed channel numbers, stereo output and buffer size."
+        : "Cannot open stereo output at 48 kHz. Check the device and buffer size in Audio settings.");
 }
 
-void Output::close() {
+void Output::stopDevice() {
     if (driver) driver->removeListener(this);
     if (device) { device->stop(); device->close(); }
     device.reset();
     driver.reset();
     transport.reset();
+}
+
+void Output::close() {
+    stopDevice();
+    capture.reset();
     interrupted = false;
 }
 
-void Output::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs,
-                                              int channels, int count, const juce::AudioIODeviceCallbackContext&) {
+void Output::tick() {
+    if (capture && device && (interrupted || capture->full())) {
+        const bool fault = interrupted.load();
+        stopDevice();
+        interrupted = fault;
+    }
+}
+
+void Output::status(DynamicObject& result) {
+    result.setProperty("active", device != nullptr);
+    if (!device) return;
+    result.setProperty("driver", driver->getTypeName());
+    result.setProperty("actualBuffer", device->getCurrentBufferSizeSamples());
+    result.setProperty("inputLatency", device->getInputLatencyInSamples());
+    result.setProperty("outputLatency", device->getOutputLatencyInSamples());
+    result.setProperty("xruns", device->getXRunCount());
+}
+
+void Output::command(const var& request, DynamicObject& result, bool test) {
+    const auto op = request["op"].toString();
+    if (op == "audioSettings" || op == "configureAudio") {
+        const bool apply = op == "configureAudio";
+        const bool useAsio = request.hasProperty("asio") ? (bool)request["asio"] : asio;
+        auto type = test ? Driver{} : scan(useAsio);
+        const auto outs = type ? type->getDeviceNames() : StringArray{};
+        const auto ins = type ? type->getDeviceNames(true) : StringArray{};
+        if (apply) {
+            require(!capture, "Finish recording before switching devices.");
+            auto out = request["output"].toString(), in = request["input"].toString();
+            const int block = integer(request["buffer"], 0, 4096);
+            require(!block || (block >= 32 && !(block & (block - 1))), "Invalid buffer size.");
+            require((!useAsio && out.isEmpty()) || outs.contains(out), "Choose an available output.");
+            require(in.isEmpty() || (ins.contains(in) && (!useAsio || in == out)), "Choose an available input.");
+            close();
+            selected = out;
+            input = in;
+            buffer = block;
+            asio = useAsio;
+        }
+        result.setProperty("outputs", list(outs));
+        result.setProperty("inputs", list(ins));
+        result.setProperty("asio", useAsio);
+        result.setProperty("output", useAsio == asio ? selected : String{});
+        result.setProperty("input", useAsio == asio ? input : String{});
+        result.setProperty("buffer", buffer);
+        status(result);
+    } else if (op == "recordStart") {
+        require(!test && !capture && input.isNotEmpty(), "Select a recording input first.");
+        const auto* armed = request["armed"].getArray();
+        require(armed && armed->size() >= 1 && armed->size() <= Capture::maxInputs, "Arm 1 to 8 inputs.");
+        BigInteger inputs;
+        for (auto& item : *armed) {
+            int ch = integer(item, 1, 64) - 1;
+            require(ch > inputs.getHighestBit(), "Input channels must be in order and unique.");
+            inputs.setBit(ch);
+        }
+        const int capacity = integer(request["capacity"], rate / 100, Capture::maxSamples / armed->size());
+        close();
+        try {
+            capture = std::make_unique<Capture>(armed->size(), capacity);
+            start(inputs);
+            status(result);
+        } catch (...) { close(); throw; }
+    } else if (op == "recordStatus") {
+        require(capture != nullptr, "No recording is active.");
+        result.setProperty("frames", capture->frames());
+        result.setProperty("full", capture->full());
+        result.setProperty("interrupted", interrupted.load());
+        result.setProperty("levels", capture->levels());
+        status(result);
+    } else if (op == "recordCancel") {
+        if (capture) close();
+    } else throw std::runtime_error("Unknown device command.");
+}
+
+std::unique_ptr<AudioBuffer<float>> Output::stopRecording() {
+    require(capture != nullptr, "No recording is active.");
+    stopDevice();
+    interrupted = false;
+    auto take = std::move(capture);
+    return take->finish();
+}
+
+void Output::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputCount,
+                                              float* const* outputs, int channels, int count,
+                                              const AudioIODeviceCallbackContext&) {
     if (channels < 2 || !outputs[0] || !outputs[1]) interrupted = true;
-    const bool silent = interrupted.load();
+    const bool silent = interrupted.load() || capture != nullptr;
     for (int ch = silent ? 0 : 2; ch < channels; ++ch)
         if (outputs[ch]) std::fill_n(outputs[ch], count, 0.f);
     if (!silent) transport.pull(outputs[0], outputs[1], count);
+    if (capture && !interrupted && !capture->push(inputs, inputCount, count)) interrupted = true;
 }
 }

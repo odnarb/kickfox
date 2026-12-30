@@ -22,7 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
-NATIVE = Path(__file__).resolve().parent.parent / "builds" / "Kickfox-Studio" / "Kickfox-Studio.exe"
+# -I excludes the script directory. Both the source and installed kit keep these
+# helper modules together. Use the same binary directory as the effect host.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import production
+
+NATIVE = production.BIN / "Kickfox-Studio.exe"
 HOST = "127.0.0.1"
 PORT = 47637
 OLLAMA_PORT = 11434
@@ -411,7 +416,7 @@ class Pairing:
             if self.pending is job:
                 self.pending = None
             if job["reply"] is None:
-                raise Problem(504, "No reply from Studio. Bring the paired tab to the foreground.")
+                raise Problem(504, "No reply from Studio. Bring the paired window to the foreground.")
             return job["reply"]
 
 
@@ -458,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(411, "Expected one Content-Length.")
         size = int(sizes[0])
         if size > maximum:
-            message = "MP3 export supports up to 15 minutes." if maximum == WAV_LIMIT else "Shorten the request."
+            message = "This operation supports up to 15 minutes of audio." if maximum == WAV_LIMIT else "Shorten the request."
             raise Problem(413, message)
         body = self.rfile.read(size)
         if not body or len(body) != size:
@@ -500,11 +505,28 @@ class Handler(BaseHTTPRequestHandler):
                 installed = []
             return self.reply(200, {"mp3": bool(ffmpeg_path()), "models": installed})
         request = urlsplit(self.path)
-        if self.command != "POST" or request.path not in ("/api/ask", "/api/mp3"):
+        if self.command == "GET" and self.path == "/api/production":
+            return self.reply(200, production.availability())
+        if self.command != "POST" or request.path not in ("/api/ask", "/api/mp3", "/api/stems", "/api/inspect", "/api/effect"):
             raise Problem(404, "Unknown route.")
         if not self.server.job.acquire(blocking=False):
             raise Problem(409, "A desktop request is already running. Try again shortly.")
         try:
+            if self.path in ("/api/stems", "/api/inspect", "/api/effect"):
+                config = self.headers.get("X-Kickfox-Job", "{}")
+                if len(config) > 16384:
+                    raise Problem(413, "Too many processing controls.")
+                options = json.loads(config)
+                if not isinstance(options, dict):
+                    raise Problem(400, "Expected processing options.")
+                data = self.body("application/json", 64) if self.path == "/api/inspect" else self.body("audio/wav", WAV_LIMIT)
+                try:
+                    audio = production.run(self.path[5:], options, data, self.connection, watch_disconnect)
+                except RuntimeError as failure:
+                    raise Problem(422, str(failure))
+                if isinstance(audio, dict):
+                    return self.reply(200, audio)
+                return self.reply(200, audio, "audio/wav")
             if self.path == "/api/ask":
                 result = ask(self.body("application/json", 256 * 1024), self.connection)
                 return self.reply(200, result)
@@ -567,7 +589,7 @@ def native_window(server, executable, *, test=False):
 
 def main():
     if not NATIVE.is_file() or not NATIVE.with_suffix(".html").is_file():
-        sys.exit("Build the Windows editor with python studio/build_windows.py first.")
+        sys.exit("Keep Kickfox-Studio.exe and its adjacent Kickfox-Studio.html together. From source, run python studio/build_windows.py.")
     try:
         server = StudioServer()
     except OSError:

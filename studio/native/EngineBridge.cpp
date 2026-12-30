@@ -127,6 +127,16 @@ void EngineBridge::dispatch(const var& request) {
             transport.pause(id);
             revision = id;
             current = {};
+        } else if (op == "audioSettings" || op == "configureAudio" || op == "recordStart" ||
+                   op == "recordStatus" || op == "recordCancel") {
+            output.command(request, *result.getDynamicObject(), testMode);
+            if (op == "configureAudio" || op == "recordStart" || op == "recordCancel") current = {};
+        } else if (op == "recordStop") {
+            auto take = output.stopRecording();
+            auto block = allocate(id, take->getNumSamples(), take->getNumChannels());
+            for (int ch = 0; ch < block.channels; ++ch)
+                std::copy_n(take->getReadPointer(ch), block.frames, block.data + ch * block.frames);
+            return transfer(block, false);
         } else if (op == "devices") {
             Array<var> names;
             if (!testMode) for (auto& name : output.names()) names.add(name);
@@ -135,8 +145,7 @@ void EngineBridge::dispatch(const var& request) {
         } else if (op == "device") {
             const auto name = request["name"].toString();
             require(name.isEmpty() || (!testMode && output.names().contains(name)), "Output is unavailable.");
-            output.close();
-            output.selected = name;
+            output.selectOutput(name);
             current = {};
         } else throw std::runtime_error("Unknown Studio audio command.");
         send(result);
@@ -152,6 +161,7 @@ void EngineBridge::tick() {
         float l[1600], r[1600];
         transport.pull(l, r, 1600);
     }
+    output.tick();
     if (output.failed()) {
         output.close();
         current = {};

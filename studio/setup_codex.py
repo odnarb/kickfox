@@ -7,7 +7,11 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parent
-NATIVE = ROOT.parent / "builds" / "Kickfox-Studio" / "Kickfox-Studio.exe"
+# Share the native host lookup and local environment with the production tools.
+sys.path.insert(0, str(ROOT))
+import production
+
+NATIVE = production.BIN / "Kickfox-Studio.exe"
 ENV = ROOT / ".venv"
 PYTHON = ENV / "Scripts" / "python.exe"
 SERVER = ROOT / "kickfox_mcp.py"
@@ -50,7 +54,7 @@ def setup():
     if sys.version_info < (3, 10):
         raise ValueError("Use Python 3.10 or newer.")
     if not NATIVE.is_file() or not NATIVE.with_suffix(".html").is_file():
-        raise ValueError("Build the desktop app first. Run python studio/build_windows.py from the repo root.")
+        raise ValueError("Keep Kickfox-Studio.exe and its adjacent Kickfox-Studio.html together. From source, run python studio/build_windows.py.")
     if not SERVER.is_file():
         raise ValueError(f"Missing {SERVER}")
     cli = shutil.which("codex.exe") or shutil.which("codex.cmd")

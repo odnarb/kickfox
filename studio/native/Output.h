@@ -1,5 +1,5 @@
 #pragma once
-#include "Transport.h"
+#include "Capture.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 
 namespace kf {
@@ -11,10 +11,17 @@ public:
     ~Output() override { close(); }
     juce::StringArray names();
     juce::String selected;
+    void selectOutput(const juce::String&);
     void open();
+    void tick();
     void close();
-    bool failed() const { return interrupted.load(); }
+    bool failed() const { return interrupted.load() && !capture; }
+    void command(const juce::var&, juce::DynamicObject&, bool test);
+    std::unique_ptr<juce::AudioBuffer<float>> stopRecording();
 private:
+    void start(const juce::BigInteger& inputs);
+    void stopDevice();
+    void status(juce::DynamicObject&);
     void audioDeviceIOCallbackWithContext(const float* const*, int, float* const*, int, int,
                                          const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart(juce::AudioIODevice*) override {}
@@ -23,6 +30,10 @@ private:
     void audioDeviceListChanged() override { interrupted = true; }
     std::atomic<bool> interrupted {false};
     Transport& transport;
+    bool asio = false;
+    int buffer = 0;
+    juce::String input;
+    std::unique_ptr<Capture> capture;
     std::unique_ptr<juce::AudioIODeviceType> driver;
     std::unique_ptr<juce::AudioIODevice> device;
 };

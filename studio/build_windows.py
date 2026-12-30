@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,9 +33,20 @@ def main():
                     "-DPython3_EXECUTABLE=" + sys.executable], check=True)
     subprocess.run([cmake, "--build", BUILD, "--config", "Release", "--parallel", "1"], check=True)
     # A build should not leave behind a new pair of WebView2 profiles each time.
-    with tempfile.TemporaryDirectory(prefix="Kickfox-ctest-") as temp:
+    profiles = tempfile.TemporaryDirectory(prefix="Kickfox-ctest-")
+    try:
         subprocess.run([ctest, "--test-dir", BUILD, "-C", "Release", "--output-on-failure"],
-                       env={**os.environ, "TEMP": temp, "TMP": temp}, check=True)
+                       env={**os.environ, "TEMP": profiles.name, "TMP": profiles.name}, check=True)
+    finally:
+        # Chromium may briefly hold its profile database after the window exits.
+        for attempt in range(20):
+            try:
+                profiles.cleanup()
+                break
+            except OSError:
+                if attempt == 19:
+                    raise
+                time.sleep(.25)
     subprocess.run([cmake, "--install", BUILD, "--config", "Release", "--component", "Studio",
                     "--prefix", DEST], check=True)
     print(f"Ready to open {DEST / 'Kickfox-Studio.exe'}")

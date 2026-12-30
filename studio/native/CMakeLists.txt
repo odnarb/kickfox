@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KickfoxStudio VERSION 0.1.0 LANGUAGES C CXX)
+project(KickfoxStudio VERSION 0.5.0 LANGUAGES C CXX)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Use an x64 MSVC Windows build of Kickfox Studio.")
 endif()
@@ -20,7 +20,7 @@ add_compile_options(/utf-8 /bigobj /MP)
 add_library(juce_audio STATIC)
 target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
 target_include_directories(juce_audio PUBLIC "${juce_SOURCE_DIR}/modules")
-target_compile_definitions(juce_audio PUBLIC JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+target_compile_definitions(juce_audio PUBLIC JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_ASIO=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
@@ -30,7 +30,7 @@ enable_testing()
 add_executable(mixer_tests MixerTests.cpp)
 target_link_libraries(mixer_tests PRIVATE kickfox_engine)
 add_test(NAME mixer COMMAND mixer_tests)
-add_library(desktop_audio STATIC EngineBridge.cpp Output.cpp Session.cpp)
+add_library(desktop_audio STATIC EngineBridge.cpp Output.cpp Session.cpp Capture.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 add_executable(transport_tests TransportTests.cpp)
@@ -41,6 +41,11 @@ find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS Smoke.js)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/Smoke.js" SMOKE_JS)
 configure_file(SmokeScript.h.in SmokeScript.h @ONLY)
+add_executable(KickfoxEffects Effects.cpp)
+set_target_properties(KickfoxEffects PROPERTIES OUTPUT_NAME "Kickfox-Effects")
+target_link_libraries(KickfoxEffects PRIVATE juce::juce_audio_processors_headless juce::juce_audio_formats)
+target_compile_definitions(KickfoxEffects PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0 JUCE_USE_MP3AUDIOFORMAT=0)
 add_executable(KickfoxStudio WIN32 Main.cpp Studio.rc)
 set_target_properties(KickfoxStudio PROPERTIES OUTPUT_NAME "Kickfox-Studio")
 target_include_directories(KickfoxStudio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -63,8 +68,16 @@ add_test(NAME native_bridge COMMAND "${Python3_EXECUTABLE}" -B
 set_tests_properties(native_bridge PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bridge-test")
 set_tests_properties(native_editor native_bridge PROPERTIES TIMEOUT 85)
 
-install(TARGETS KickfoxStudio RUNTIME DESTINATION . COMPONENT Studio)
+install(TARGETS KickfoxStudio KickfoxEffects RUNTIME DESTINATION . COMPONENT Studio)
+install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION . RENAME ASIO-LICENSE.txt COMPONENT Studio)
+install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt" DESTINATION . RENAME VST3-LICENSE.txt COMPONENT Studio)
 install(FILES "${editor}" DESTINATION . COMPONENT Studio)
+set(kit "${CMAKE_CURRENT_SOURCE_DIR}/..")
+install(FILES "${kit}/Start-Studio.cmd" "${kit}/Connect-Codex.cmd" "${kit}/setup_codex.py" "${kit}/check_codex.py"
+    "${kit}/bridge.py" "${kit}/production.py" "${kit}/stems.py"
+    "${kit}/kickfox_mcp.py" "${kit}/COMPOSE.md" "${kit}/PRODUCTION.md" "${kit}/MCP-SETUP.md"
+    DESTINATION . COMPONENT Studio)
+install(FILES "${kit}/src/tools.json" DESTINATION src COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/LICENSE.md" DESTINATION . RENAME JUCE-LICENSE.md COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME WebView2-LICENSE.txt COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/NOTICE.txt" DESTINATION . RENAME WebView2-NOTICE.txt COMPONENT Studio)

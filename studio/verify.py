@@ -10,8 +10,8 @@ from native.pack_editor import pack, ROOT
 
 
 SUITES = (
-    "analysis", "launcher_test", "setup_codex_test", "bridge_test", "workflow", "desktop", "decisions",
-    "design", "host_required", "mcp_test", "mcp_browser",
+    "analysis", "launcher_test", "setup_codex_test", "bridge_test", "compose", "production_test",
+    "workflow", "desktop", "decisions", "design", "host_required", "mcp_test", "mcp_browser",
 )
 
 

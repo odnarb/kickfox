@@ -65,8 +65,9 @@ def run(page, tmp):
 
     page.add_init_script(path=Path(__file__).with_name("host_fixture.js"))
     page.goto(APP.as_uri(), wait_until='load')
+    # Decoding and analysing the embedded demo can outlast a DOM assertion.
+    wait("ready && !engine.playing && dur() === 35", timeout=30000)
     expect(el('#timeline .lane')).to_have_count(2)
-    wait("ready && !engine.playing && dur() === 35")
     assert get("Array.from(document.querySelectorAll('.clip canvas')).every(c=>c.width && c.height)")
     original = get('mix')
     assert [t['start'] for t in original['tracks']] == [0, 17]

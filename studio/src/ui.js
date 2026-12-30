@@ -25,18 +25,6 @@ function split(){
 function help(){
   modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],['Esc','Cancel drag, dialog or preview']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. AI engineer accepts a model reply or connects through the optional local launcher. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
 }
-async function output(){
-  modal('Audio output','<label>Playback device<select id="sink"><option value="">System default</option></select></label><p id="sinkHint">The default follows your system sound settings.</p><div class="actions">'+btn('help','keyboard','Help and shortcuts','line')+btn('sink','check','Done','primary')+'</div>')
-  const sink=$('#sink')
-  sink.disabled=true
-  $('#sinkHint').textContent='JUCE · Native playback and rendering at 48 kHz.'
-  const {names,selected}=await engine.devices()
-  if(sink!==$('#sink'))return
-  for(const name of names)sink.append(new Option(name,name))
-  sink.dataset.current=selected
-  sink.value=names.includes(selected)?selected:''
-  sink.disabled=false
-}
 function fixOrder(idx){
   const rows=$$('#dialog .listrow')
   if(!idx)return
@@ -50,6 +38,9 @@ async function act(b){
   switch(op){
     case 'close':dialog.close();break
     case 'project':projectMenu();break
+    case 'compose':openComposer();break
+    case 'record':await openRecording();break
+    case 'produce':openProduction();break
     case 'rename':if(!getField('title'))throw Error('Give the song a name.');project.name=getField('title');project.artist=getField('artist');dialog.close();redraw();saveSoon();break
     case 'open':$('#openFile').click();break
     case 'new':await replaceSession(()=>install(freshSession('Untitled','',[]),new Map()));break
@@ -94,16 +85,7 @@ async function act(b){
       const v=project.versions[i];dialog.close();listenA=false;sync();commit('restore '+v.name,copy(v.mix));break
     }
     case 'help':help();break
-    case 'settings':await output();break
-    case 'sink':{
-      const sink=$('#sink')
-      if(!sink.disabled&&sink.value!==sink.dataset.current){
-        engine.pause()
-        await engine.device(sink.value)
-      }
-      if(sink===$('#sink'))dialog.close()
-      break
-    }
+    case 'settings':await openAudioSettings();break
     case 'play':await play();break
     case 'start':seek(0);break
     case 'stop':engine.pause();seek(live()?.[0]||0);break
@@ -258,6 +240,7 @@ window.addEventListener('drop',e=>{
   if(ready&&e.dataTransfer.files.length&&!dialog.open){importAsTrack=false;prepareImports(e.dataTransfer.files).catch(error)}
 })
 async function boot(){
+  $('#productionActions [data-act=record]').hidden=!engine.native
   $$('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
   $('#app').inert=true
   try{

@@ -129,6 +129,22 @@ class BridgeTests(unittest.TestCase):
         self.request("/api/ask", {}, headers={"Origin": ""}, code=403)
         self.assertFalse(self.backend.calls)
 
+    def test_production_requires_editor_access_and_valid_options(self):
+        features = {"effects": [], "stems": False}
+        with mock.patch.object(bridge.production, "availability", return_value=features) as available, \
+                mock.patch.object(bridge.production, "run", return_value={"effects": []}) as process:
+            self.request("/api/production", headers={"X-Kickfox-Token": ""}, code=403)
+            available.assert_not_called()
+            self.assertEqual(self.request("/api/production"), features)
+            self.request("/api/inspect", {}, {"X-Kickfox-Job": "[]"}, code=400)
+            self.request("/api/stems", wav(), {"X-Kickfox-Token": ""}, code=403)
+            self.request("/api/effect", {}, code=415)
+            process.assert_not_called()
+            options = {"key": "fixture", "index": 0}
+            result = self.request("/api/inspect", {}, {"X-Kickfox-Job": json.dumps(options)})
+            self.assertEqual(result, {"effects": []})
+            self.assertEqual(process.call_args.args[:3], ("inspect", options, b"{}"))
+
     def test_model_validation(self):
         status = self.request("/api/status")
         self.assertEqual(status["models"], ["studio/model:7b", "studio/remote:8b"])

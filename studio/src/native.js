@@ -79,9 +79,8 @@
       return result
     }
 
-    retainSources(){
+    retainSources(keep=new Set(this.buffers.values())){
       this.enqueue(async()=>{
-        const keep=new Set(this.buffers.values())
         const before=this.sources.size
         for(const b of this.sources.keys())if(!keep.has(b))this.sources.delete(b)
         if(this.sources.size!==before)await this.request('retain',{keys:[...this.sources.values()]})
@@ -104,23 +103,28 @@
       }, 0) / RATE;
     }
 
-    wav(buffer) {
-      const size = buffer.length * 6;
-      if (size > 0xffffffff - 36) throw new Error('This export is too long for a standard WAV file.');
-      const bytes = new Uint8Array(44 + size), header = new DataView(bytes.buffer);
+    wav(buffer, mono = false) {
+      const stride = mono ? 3 : 6, size = buffer.length * stride;
+      // Align odd-length mono data to RIFF's word boundary. The data chunk
+      // excludes the pad byte and the enclosing RIFF length includes it.
+      const padded = size + (size % 2);
+      if (padded > 0xffffffff - 36) throw new Error('This export is too long for a standard WAV file.');
+      const bytes = new Uint8Array(44 + padded), header = new DataView(bytes.buffer);
       const tag = (offset, s) => { for (let i = 0; i < s.length; i++) bytes[offset+i] = s.charCodeAt(i); };
       const u16 = (i, n) => header.setUint16(i, n, true);
       const u32 = (i, n) => header.setUint32(i, n, true);
-      tag(0, 'RIFF'); u32(4, size + 36); tag(8, 'WAVEfmt '); u32(16, 16);
-      u16(20, 1); u16(22, 2); u32(24, buffer.sampleRate); u32(28, buffer.sampleRate * 6);
-      u16(32, 6); u16(34, 24); tag(36, 'data'); u32(40, size);
+      tag(0, 'RIFF'); u32(4, padded + 36); tag(8, 'WAVEfmt '); u32(16, 16);
+      u16(20, 1); u16(22, mono ? 1 : 2); u32(24, buffer.sampleRate); u32(28, buffer.sampleRate * stride);
+      u16(32, stride); u16(34, 24); tag(36, 'data'); u32(40, size);
       const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l;
       let o = 44;
       for (let i = 0; i < buffer.length; i++) {
         const a = clamp(Math.round(l[i] * 8388608), -8388608, 8388607);
-        const b = clamp(Math.round(r[i] * 8388608), -8388608, 8388607);
         bytes[o++] = a; bytes[o++] = a >> 8; bytes[o++] = a >> 16;
-        bytes[o++] = b; bytes[o++] = b >> 8; bytes[o++] = b >> 16;
+        if (!mono) {
+          const b = clamp(Math.round(r[i] * 8388608), -8388608, 8388607);
+          bytes[o++] = b; bytes[o++] = b >> 8; bytes[o++] = b >> 16;
+        }
       }
       return new Blob([bytes], {type: 'audio/wav'});
     }

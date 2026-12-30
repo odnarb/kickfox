@@ -8,9 +8,17 @@ Codex can inspect the working mix, measure it and stage changes. Studio keeps pl
 
 Use the same Windows account for Studio and a local Windows Codex CLI. You need Python 3.10 or newer. A remote session or separate WSL home cannot read this pairing.
 
+The steps below use the source checkout. If you already have the packaged Windows folder, skip the build, run **Connect-Codex.cmd** beside the executable and use paths relative to that folder. Pick one location for the launcher and its `.venv`. The registration stores absolute paths.
+
 1. Save any current draft as a portable `.kickfox` project and close Studio. From the repository root, run `python studio/build_windows.py`. This builds and tests the Windows app before staging its files together.
 2. Open **studio\Connect-Codex.cmd**. On the first run, review the proposed changes and enter **y** to proceed. The helper creates or reuses `studio\.venv`, installs `mcp==1.29.0` there if needed and registers `kickfox-studio` with your user’s Codex CLI. It checks the registration and stops if a conflicting entry exists. Registration alone grants no song access.
 3. Leave the helper console open. Studio launches in its normal native window. Open a **fresh local Codex chat** so it can discover the new registration. On later runs, **Connect-Codex.cmd** checks setup again. **Start-Studio.cmd** skips setup and starts the same bridge. Launching the executable alone opens the offline editor.
+
+In Git Bash, run the build and launcher from the checkout root. Chaining the commands stops the launch if the build fails.
+
+```bash
+python studio/build_windows.py && cmd.exe //d //c 'studio\Connect-Codex.cmd'
+```
 
 ## First listen with Foxfire
 
@@ -56,5 +64,7 @@ studio\.venv\Scripts\python.exe -I studio\check_codex.py
 ```
 
 The check starts the local MCP server over stdio, verifies its three tools, reads the current revision and measures it. It prints track count, length, integrated loudness and sample peak. It never sends a proposal or calls a model. Disconnect and repeat to verify access is denied. A successful check verifies the bridge and editor. A proposal from your fresh Codex chat verifies the complete client path.
+
+The optional Windows `tests/codex_client.py` check uses an ephemeral Codex app-server thread and a temporary test grant. It sends no model prompt and does not register a server for your user. A real song still requires explicit approval.
 
 [Codex MCP configuration](https://developers.openai.com/codex/mcp) · [Python virtual environments](https://docs.python.org/3/library/venv.html)

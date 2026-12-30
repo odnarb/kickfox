@@ -16,8 +16,8 @@ Kickfox is for a single listener who wants to find a song, continue a queue and 
 3. Add native folder selection and file references with a repair flow for moved files. Keep Android sandbox copies and existing browser imports usable.
 4. Verify migration, sleep and wake, headset controls, packaging, code signing and updates before distributing an installer.
 
-There is no desktop executable, hosted service, cloud library or account integration in 1.0.
+The Kickfox 1.0 player uses its browser preview on desktop. It has no hosted service, cloud library or account integration.
 
 ## Kickfox Studio
 
-The [original requirements and UX handoff](STUDIO.md) explored creating and finishing music. [Studio](../studio/README.md) implements the finishing workflow as a separate Windows C++/JUCE editor. Its WebView2 interface shares the arrangement, mixer, assistant, keyboard shortcuts and project format with the standalone browser build. A rendered audio file and optional playlist backup are the handoff to the existing player. Listening on Android still requires manual confirmation.
+The [original requirements and UX handoff](STUDIO.md) explored creating and finishing music. [Studio](../studio/README.md) implements the finishing workflow as a separate Windows C++/JUCE editor. Its WebView2 interface requires the native host for playback and rendering. [Production tools](../studio/PRODUCTION.md) cover multitrack audio capture, MIDI composition, editable patterns, local stem separation, offline VST3 effects and reviewable mix, arrangement and mastering passes. A rendered audio file and optional playlist backup are the handoff to the existing player. Listening on Android still requires manual confirmation.

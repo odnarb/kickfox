@@ -1,0 +1,22 @@
+#productionActions{border-left:1px solid var(--outline);padding-left:7px;margin-left:5px;gap:2px}
+#productionActions button{font-size:12px;gap:7px;padding-inline:9px}
+#productionActions [data-act=record] svg{color:#ff795f}
+#productionActions [data-act=compose] svg{color:var(--aqua)}
+#productionActions [data-act=produce] svg{color:#b39cfa}
+@media(max-width:1250px){#productionActions span{display:none}#productionActions button{padding-inline:6px}}
+@media(max-width:1060px){#bar h2,#bar h2+.divider{display:none}}
+@media(max-width:760px){#productionActions{padding-left:0;margin:0;border:none}#productionActions button:not([data-act=produce]){display:none}}
+@media(max-width:480px){#productionActions{display:none}}
+.production-tools{display:grid;gap:0}
+.production-tools button{display:grid;grid-template-columns:32px 1fr 20px;text-align:left;white-space:normal;gap:8px;padding:14px 6px;height:auto;border-bottom:1px solid var(--outline);border-radius:0}
+.production-tools button:last-child{border-bottom:0}
+.production-tools button>svg:first-child{color:var(--aqua);width:22px;height:22px}
+.production-tools button:nth-child(n+4)>svg:first-child{color:#baa6ff}
+.production-tools button>svg:last-child{color:var(--soft)}
+.production-tools small{display:block;font:13px/1.4 'Segoe UI',sans-serif;color:var(--muted);margin-top:3px}
+#process-progress{color:var(--aqua);font-family:var(--mono);font-size:12px}
+#fxParams{max-height:38vh;overflow-y:auto}
+#fxParams label{display:grid;grid-template-columns:1fr minmax(120px,2fr) 62px;align-items:center;gap:10px}
+#fxParams output{text-align:right;font-family:var(--mono)}
+#layerList .listrow{display:flex;gap:8px;align-items:center}
+#layerList b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

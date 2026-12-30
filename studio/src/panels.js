@@ -1,11 +1,11 @@
-const names={gain:'Gain',master:'Master',low:'Low',mid:'Mid',high:'High',compress:'Compress',space:'Room',pan:'Pan',fadeIn:'Fade in',fadeOut:'Fade out',limit:'Peak guard'}
+const names={start:'Start',gain:'Gain',master:'Master',low:'Low',mid:'Mid',high:'High',compress:'Compress',space:'Room',pan:'Pan',fadeIn:'Fade in',fadeOut:'Fade out',limit:'Peak guard'}
 const bounds={gain:[-60,12,.1],master:[-60,12,.1],low:[-12,12,.1],mid:[-12,12,.1],high:[-12,12,.1],compress:[0,100,1],space:[0,100,1],pan:[-1,1,.01]}
 const helpText={low:'150 Hz shelf',mid:'1 kHz bell',high:'6 kHz shelf',space:'Stereo room reverb',compress:'Stereo dynamics compression',pan:'Left to right',gain:'Clip gain',master:'Output gain'}
 function pretty(k,v){
   if(k==='pan')return v?Math.round(100*Math.abs(v))+'% '+(v>0?'R':'L'):'Center'
   if(k==='limit')return v?'On':'Off'
   if(k==='compress'||k==='space')return rnd(v)+'%'
-  return k.startsWith('fade')?rnd(v)+' s':dbText(v)
+  return k==='start'?fmt(v,3):k.startsWith('fade')?rnd(v)+' s':dbText(v)
 }
 function diffEdits(next){
   let rows=[]
@@ -13,7 +13,7 @@ function diffEdits(next){
     if(b===a)return
     rows.push({i,key,before:b,after:a,suggested:a,on:true})
   }
-  mix.tracks.forEach((t,i)=>['gain','pan','low','mid','high','compress','space','fadeIn','fadeOut'].forEach(k=>push(i,k,t[k],next.tracks[i][k])))
+  mix.tracks.forEach((t,i)=>['gain','pan','low','mid','high','compress','space','fadeIn','fadeOut','start'].forEach(k=>push(i,k,t[k],next.tracks[i][k])))
   for(let k of ['master','limit'])push(-1,k,mix[k],next[k])
   return rows
 }
@@ -136,6 +136,8 @@ function reviewHTML(){
   }).join('')+'</div><div class="decision">'+(me?'<p>'+stats(me.a)+' → '+stats(me.b)+' LUFS · full mix</p><label class="pair"><input type="checkbox" id="match" '+(p.match?'checked':'')+(me.a.lufs==null||me.b.lufs==null?' disabled':'')+'>Match listening levels</label>':btn('measureAB','gauge',p.measuring?'Measuring…':'Compare loudness','subtle','Measure both versions',p.measuring?'disabled':''))+'<div class="row">'+btn('reject','','Discard','line')+btn('keep','check','Keep mix','primary','Keep enabled changes',total?'':'disabled')+'</div></div>'
 }
 function drawAside(){
+  // A remote offer or dismissal can refresh only this panel.
+  for(const b of $$('#productionActions button'))b.disabled=frozen()||!!incoming
   const a=$('#aside'),n=mix.tracks.length,unavailable=!n||listenA
   const close=btn('panel','panel-right-close','','','Hide mix assistant')
   let html='<div class="scene '+(proposal?'compact':'')+'">'+close+'<h2>'+icon('sparkles',21)+'Mix assistant</h2></div>'
@@ -159,6 +161,7 @@ function drawAside(){
     a.innerHTML=html+codexPanel(overlap)
     return
   }else{
+    html+=btn('produce','blocks','Production tools','line full','Open production tools',unavailable?'disabled':'')
     html+=(project.demo&&mix.tracks.length===2&&JSON.stringify(mix)===JSON.stringify(project.versions[0]?.mix)?'<h3>Foxfire</h3><p>Hear a prepared AI pass on this demo, then adjust any change.</p>'+btn('demoPass','play','Preview AI demo mix','line full'):'')+'<h3>Direct a mix</h3><p>Uses your request, settings and measurements. Audio files stay here.</p>'+
     (local?'<label>Local Ollama model<select id="aiModel">'+api.models.map(x=>'<option '+(aiModel===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select></label>':'<p>Copy a mix request into Codex or ChatGPT, then paste its JSON reply here. The desktop kit also supports local Ollama.</p>')+
     btn('fillSession','sparkles','Draft a full mix request','line full')+
@@ -227,6 +230,7 @@ function explainChange(x){
     case 'low':return fall?'Trim energy below 150 Hz to make room for the rest of the mix.':'Add weight below 150 Hz. This affects every low sound in the clip.'
     case 'mid':return fall?'Pull the middle of the sound back around 1 kHz.':'Emphasize the body of notes around 1 kHz.'
     case 'high':return fall?'Soften the top end above 6 kHz. Listen to cymbals and sharp synth notes.':'Brighten details above 6 kHz. Check for excessive sharpness.'
+    case 'start':return 'Move this section on the timeline. The audio and trims stay the same.'
     case 'fadeIn':return 'Raise the clip gradually from silence. Compare the attack with and without the blend.'
     case 'fadeOut':return 'Fade this clip down to silence. A matching fade on the next clip can smooth the overlap.'
     case 'master':return 'Set overall level before peak protection. Use matched listening levels to compare the tone.'
@@ -235,8 +239,8 @@ function explainChange(x){
 }
 function fineTune(i){
   const x=proposal.edits[i],k=x.key,t=proposal.mix.tracks[x.i]
-  const [lo,hi,step]=bounds[k]||[0,t?span(t)-t[k==='fadeIn'?'fadeOut':'fadeIn']:1,.001]
-  const unit=k==='pan'?' (−1 left to +1 right)':k==='space'||k==='compress'?' (%)':k.startsWith('fade')?' (s)':' (dB)'
+  const [lo,hi,step]=k==='start'?[0,1200-span(t),.001]:bounds[k]||[0,t?span(t)-t[k==='fadeIn'?'fadeOut':'fadeIn']:1,.001]
+  const unit=k==='pan'?' (−1 left to +1 right)':k==='space'||k==='compress'?' (%)':k==='start'||k.startsWith('fade')?' (s)':' (dB)'
   modal((x.i<0?'Master':t.name)+' · '+(k==='master'?'Gain':names[k]),'<p>'+explainChange(x)+'</p><p>Before · '+pretty(k,x.before)+' &nbsp; / &nbsp; Proposed · '+pretty(k,x.suggested)+'</p>'+
   (k==='limit'?'<p>Use the check box to turn this suggestion on or off.</p>':field('Preview value'+unit,'adjust',x.after,true,'autofocus min="'+lo+'" max="'+hi+'"')+
   '<div class="actions">'+btn('resetValue','rotate-ccw','Suggested','line','Reset value','data-index="'+i+'"')+btn('tuneValue','check','Preview change','primary','Preview change','data-index="'+i+'"')+'</div>'))

@@ -1,0 +1,40 @@
+# Kickfox Studio 0.5 for Windows
+
+Keep the folder together. For recording, composing, arranging, mastering and WAV export, open **Kickfox-Studio.exe**. For the complete workflow, start **Start-Studio.cmd**. The launcher adds the local helper used for Codex, VST3 effects, stem separation, optional Ollama models and MP3 export. The console closes with the editor. Direct and helper launches have separate drafts. For first-time Codex setup use **Connect-Codex.cmd** from this same folder. Use **Ctrl S** and **Project → Open project file** to move a project with its audio.
+
+The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. The helper also needs Python. Its only network listener is on the loopback interface. No account or cloud upload is needed.
+
+## Record a take
+
+1. In **Audio settings** (headphones), choose WASAPI shared output or an installed ASIO driver. Choose a buffer or Automatic. Open the panel during playback to check the actual buffer size, driver latency and any available dropout count.
+2. Pause at the desired start. Open the red **Record inputs** control or **Tools → Record inputs**. Select the input, then arm up to eight different channels from a single interface. With ASIO the input and output use the same driver.
+3. Select **Start recording**. Watch the input meters and stop before clipping. **Stop and keep** creates one aligned mono track per armed input. Undo removes the take as a group. Use **Discard** to reject it. Save the project to keep the audio.
+
+Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. One take uses up to 128 MiB of sample memory, further limited by project capacity and remaining time on the timeline. A device interruption stops capture and Studio attempts to keep complete frames.
+
+## Build a part
+
+[Compose](COMPOSE.md) includes a piano roll, step drums, MIDI file exchange, four instruments and volume and pan automation. Choose **Compose** for the selected pattern or **Tools → New pattern** to layer a different part. MIDI import reads one part at a time, in 4/4, with the first tempo. The project keeps both editable notes and rendered audio.
+
+## Arrange and finish
+
+- **Tools → Arrange sections** treats tracks as sequential clips. Choose track order, rising energy or a build followed by a quieter ending. Specify crossfade length. This moves layered stems apart, so use this on separate sections. Start times and both fades appear in the review list.
+- **Tools → Mix and master** can rebalance tracks or leave channel settings alone. Choose a loudness target and compare the measured full mix with the preview. A soft ceiling controls sample peaks. Check the actual LUFS readout and listen for lost dynamics. The meter reports sample peaks only.
+- The default assistant uses local analysis. When a supported local Ollama text model is installed and running, the launcher offers it for section order and mixing suggestions. The editor validates the returned data. No suggestions are kept automatically. Codex pairing is documented in [MCP setup](MCP-SETUP.md).
+- **Tools → VST3 effects** lists trusted x64 effects installed under the Windows Common Files VST3 folder. Studio loads only the effect you choose. Plug-ins run as your Windows account in a separate process. Install effects from sources you trust. Adjust normalized parameters, render, listen, and choose whether to keep the new audio. Undo restores the previous source. This offline stereo workflow compensates for reported latency and preserves the clip length. It excludes effect tails beyond the clip, live inserts, plug-in windows, instruments and sidechains.
+- **Tools → Separate stems** uses the local HDemucs model to estimate drums, bass, vocals and other instruments for the selected clip. Choose the parts you need. Listen to the returned stems before keeping them. The original stays muted in the session and undo reverses the operation. Instrument bleed is possible. Long jobs can be cancelled. Processing accepts clips from 0.1 seconds to 15 minutes and respects the project media budget of 192 MiB.
+
+## Optional model setup
+
+On a new installation, open PowerShell in the folder containing **Start-Studio.cmd**. Use Python 3.11 x64. These commands create a local environment and fetch CPU dependencies and model weights. The weights are about 319 MiB. No song is sent to the model provider. Skip the environment creation step when the folder already has a compatible environment.
+
+```powershell
+py -3.11 -m venv .venv
+$python = (Resolve-Path .venv\Scripts\python.exe).Path
+& $python -m pip install --upgrade pip
+& $python -m pip install "numpy<2.3"
+& $python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.7.1+cpu" "torchaudio==2.7.1+cpu"
+& $python -I stems.py --prepare
+```
+
+Reopen the launcher after setup. FFmpeg on PATH enables optional MP3 export. Without the optional model, the other local editing, mastering, MIDI and recording tools remain available.

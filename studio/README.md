@@ -8,6 +8,8 @@ Studio is a Windows x64 desktop app. The C++17/JUCE engine handles playback and 
 
 Open **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the adjacent editor resource and license notices with the executable. Opening the editor resource directly will only display launch instructions. The executable needs the Microsoft Edge WebView2 Runtime and the x64 Visual C++ runtime. It runs without Python, a local server or an AI connection. Choose the headphones icon to see the JUCE indicator or change output. Studio starts maximized with a standard Windows title bar and resize borders. For an assisted session, launch [Connect-Codex.cmd](Connect-Codex.cmd) after building and follow [the connection guide](MCP-SETUP.md).
 
+[Production tools](PRODUCTION.md) covers multitrack capture, ASIO, offline VST3 effects, measured mastering and local stem separation. [Compose](COMPOSE.md) explains piano roll editing, drum patterns, MIDI and automation.
+
 **Moving an existing song** — Save a portable project with **Ctrl S** in the original editor, then use **Project → Open project file** in the new window. Older browser drafts, direct launches and helper launches can each have a different draft. Before retiring an old copy, export any unsaved song from it. The portable file includes the audio.
 
 To build from source, use Windows x64, Visual Studio 2019 or newer with the C++ desktop workload and a Windows SDK, Git, CMake 3.22+ and Python 3.9+. From the repository root run `python studio/build_windows.py`. The first configuration fetches pinned JUCE and Microsoft WebView2 SDK sources. The script also detects CMake under the Android SDK when it is missing from PATH. CMake accepts local source trees through `FETCHCONTENT_SOURCE_DIR_JUCE` and `FETCHCONTENT_SOURCE_DIR_WEBVIEW2`.
@@ -18,8 +20,8 @@ The build runs native mixer and transport tests plus two hidden WebView2 runs, o
 
 - [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory. The engine holds immutable copies keyed by random identifiers. Decoding, waveforms, loudness analysis and 24-bit WAV packaging stay in the shared editor.
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
-- [Windows output](native/Output.cpp) opens WASAPI on first play. It requests low-latency shared mode first and retries ordinary shared mode. If the device changes, check the headphones menu before resuming.
-- Native decoded audio is limited to 1 GiB in addition to the project limits below. The desktop build has no ASIO driver or VST3 host. Review the bundled JUCE and WebView2 notices before distribution.
+- [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
+- Native decoded audio is limited to 1 GiB in addition to the project limits below. Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
 
 ## Demo session
 
@@ -70,13 +72,13 @@ For a pasted or local request the model receives your typed instruction, anonymo
 
 ## Optional Windows launcher
 
-Run **Start-Studio.cmd** with Python 3.9 or later for MCP, local Ollama or MP3 encoding. It starts the same Windows executable with an optional helper. The helper exits with build instructions if the desktop installation is incomplete.
+Run **Start-Studio.cmd** with Python 3.9 or later for the optional local services, including offline VST3 processing and MP3 encoding. The Codex adapter needs Python 3.10 or later. Local stem separation has [its own setup](PRODUCTION.md#optional-model-setup). It starts the same Windows executable with an optional helper. The helper exits with build instructions if the desktop installation is incomplete.
 
 Keep the helper terminal open. It serves the editor to the native window on loopback at port 47637 or a free fallback port. The executable receives its temporary URL through a private pipe. Closing Studio stops the helper.
 
 - For direct local AI, start Ollama with an installed compatible local text model on 127.0.0.1 port 11434 before opening the helper. Refresh Studio after saving if no model appears.
 - For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export needs neither the launcher nor FFmpeg.
-- The helper never installs dependencies or sends audio to a model. FFmpeg receives WAV bytes locally when you request MP3.
+- The mix assistant sends measurements and control values. Stem separation passes audio to a local model only when you choose that tool. FFmpeg receives WAV bytes locally when you request MP3.
 
 ## Deliver to Kickfox
 
@@ -90,7 +92,16 @@ One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 3
 
 The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
 
-No stem separation, automatic beat alignment, piano roll, drum sequencer, live recording, plug-in host, batch album export or automatic phone sync is included.
+VST3 processing renders a new clip for review. Live inserts, automatic beat alignment, batch album export and automatic phone sync remain outside this build.
+
+## Milestones 2–5 verification
+
+These are the original Windows results for Studio 0.5 before integration with the revised Codex launcher. The workstation test used the Foxfire project. The native editor and helper exported a 35-second, 48 kHz, 24-bit stereo WAV. A Windows Codex app-server discovered the three MCP tools in a temporary session, measured the mix, staged a silent preview and rejected stale edits and access after disconnect. A physical Samsung phone imported the exported WAV in Kickfox. The import acknowledgement does not confirm a listening check.
+
+- Windows shared output processed 48,000 silent frames. The driver reported a 448-frame buffer and 9.33 ms output latency on this workstation. Round-trip latency was not measured.
+- Synthetic channel tests verified capture bounds and alignment. The recording UI test used two simulated inputs. A test VST3 gain processor verified parameter changes, 37 samples of delay compensation and the last sample of both channels.
+- Piano roll edits, drum patterns, MIDI interchange, automation, project recovery and undo passed. Local mastering measured −14.02 LUFS on the demo with a −14 target. The real Demucs model produced four aligned parts. Ollama-specific tests used simulated replies.
+- No human listening result was recorded during this run. Physical input, ASIO driver operation and device unplug recovery need separate checks. The automated suite never starts a live input device or checks off a phone review.
 
 ## Source and checks
 
@@ -106,6 +117,8 @@ studio\.venv\Scripts\python.exe studio\verify.py
 ```
 
 The portable tests use an isolated WebView2 test double that acknowledges native messages and returns a calibration signal. They exercise selection, editing, session persistence, handoff, encoders, permission checks, the official MCP SDK and rejection of launches outside the desktop host. The test double is excluded from the editor package. Real playback, render fidelity and Windows driver behavior require the native checks. The optional `--player` switch checks the player import path with the test WAV after `npm run preview:build`.
+
+The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order and mastering. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
 
 **Next acceptance run** — Use the Windows app with a real output device. Enable Codex for the demo, request the two fades in [MCP-SETUP.md](MCP-SETUP.md), compare A and B at matched levels, keep one adjustment and undo it. Render the restored mix and verify the 35-second file. Then repeat with two of your own sections.
 
