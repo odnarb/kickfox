@@ -96,6 +96,8 @@ async function linkPoll(gen){
 async function enableLink(){
   if(!token||linkBusy||linkEnabled)return
   linkBusy=true
+  const previous=$('#request')
+  if(previous)previous.disabled=true
   const gen=++linkGeneration
   try{
     const result=await linkRequest('enable')
@@ -105,8 +107,11 @@ async function enableLink(){
     clearChat(result.grantId)
     linkEnabled=true;linkSeen=null;linkExpiry=result.expiresAt;agentMode='ai'
     assistantError=''
-    dialog.close();updateLink();showEngineer();linkPoll(gen);tip('Codex enabled. Send a message in AI engineer.')
-  }finally{linkBusy=false}
+    dialog.close();updateLink();showEngineer();linkPoll(gen);$('.chatComposer textarea')?.focus()
+  }finally{
+    linkBusy=false
+    if(previous?.isConnected)previous.disabled=frozen()||!mix.tracks.length
+  }
 }
 function initLink(){
   if(token)linkRequest('disable').catch(()=>{})

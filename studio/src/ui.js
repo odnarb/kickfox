@@ -196,6 +196,7 @@ function press(action){
   if(b)b.click()
 }
 window.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.target.isContentEditable)return
   const meta=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
   if(dialog.open){
     if(k==='enter'&&e.target.tagName==='INPUT'){e.preventDefault();dialog.querySelector('.primary,button[data-act="rename"]')?.click()}
@@ -225,7 +226,8 @@ window.addEventListener('keydown',e=>{
   }
   if(e.key==='Enter'&&e.target.classList.contains('clip')&&!frozen()){selectTrack(e.target.dataset.track);return}
   if(e.altKey)return
-  if(!meta&&k===' '&&e.target.matches('button:focus-visible')&&e.target.id!=='play'&&e.target!==document.body)return
+  if((k==='delete'||k==='backspace')&&!e.target.closest('#timeline .clip.selected,#timeline .lane.selected [data-act=select]'))return
+  if(!meta&&k===' '&&e.target.closest('button,summary'))return
   const action=meta?({s:'save',z:e.shiftKey?'redo':'undo',y:'redo',d:'dup'}[k]):({' ':'play',home:'start',l:'loop',s:'split',delete:'delete',backspace:'delete',f:'fit','=':'zoomin','+':'zoomin','-':'zoomout',a:'a',b:'b'}[k])
   if(action){e.preventDefault();if(!e.repeat)press(action)}
   else if(!meta&&['arrowleft','arrowright'].includes(k)){e.preventDefault();seek(engine.position+(k==='arrowleft'?-1:1))}

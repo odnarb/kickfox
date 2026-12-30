@@ -107,6 +107,14 @@ def exercise(page, studio):
     action("send").click()
     expect(el(".agentMessage").last).to_contain_text("still in the mix", timeout=10000)
     assert len(studio.pairing.session.messages) == 3
+    # Type immediately after a reply, without re-focusing the composer.
+    revision = js("mixRevision")
+    expect(el("#request")).to_be_focused()
+    page.keyboard.type("let me")
+    page.keyboard.press("Backspace")
+    expect(el("#request")).to_have_value("let m")
+    assert js("mixRevision") == revision
+    assert js("mix.tracks.length===2 && loop && !engine.playing")
     el("#request").fill("Fail this")
     action("send").click()
     expect(el(".chatError")).to_contain_text("Sign in")

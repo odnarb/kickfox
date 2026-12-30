@@ -98,7 +98,19 @@ async function sendChat(){
   const t=chatPending={id:id(),revision:mixRevision,prompt,status:'running',text:'',activity:'Starting Codex…'}
   chatTurns.push(t)
   if(chatTurns.length>30)chatTurns.shift()
-  request='';drawAside()
+  // Keep the composer mounted while the pending turn is appended.
+  request=''
+  const input=$('#request'),log=$('.chatLog')
+  if(input&&log){
+    input.value=''
+    const follow=log.scrollHeight-log.clientHeight-log.scrollTop<55||chatTurns.length===1
+    if(chatTurns.length===1)log.replaceChildren()
+    if(log.childElementCount>=30)log.firstElementChild.remove()
+    log.insertAdjacentHTML('beforeend',chatLine(t))
+    $('.chatComposer [data-act="send"]').outerHTML=btn('stopChat','square','Stop','line','Stop reply and reset Codex context')
+    input.focus({preventScroll:true})
+    if(follow)chatScroll()
+  }
   try{
     t.started=linkRequest('chat',{grantId:chatGrant,turnId:t.id,prompt,revision:t.revision})
     const response=await t.started
@@ -114,7 +126,7 @@ async function stopChat(){
   if(!t||t.stopping)return
   t.stopping=true
   const stop=$('[data-act="stopChat"]')
-  if(stop){stop.disabled=true;stop.textContent='Stopping…'}
+  if(stop){if(stop===document.activeElement)$('#request')?.focus();stop.disabled=true;stop.textContent='Stopping…'}
   try{
     await t.started
     if(chatPending!==t)return
