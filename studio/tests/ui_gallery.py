@@ -26,14 +26,28 @@ from native.pack_editor import pack
 class ScriptedEngineer:
     """The chat relay and approval flow run normally. Only the agent is scripted."""
 
+    def __init__(self):
+        self.release = threading.Event()
+
     def close(self):
-        pass
+        self.release.set()
 
     def turn(self, prompt, revision, call, on_text):
         snapshot = call('get_session', {})
         assert snapshot['revision'] == revision
         first, second = snapshot['tracks']
         region = dict(revision=revision, start=second['start'], end=first['end'])
+        if prompt.startswith('Check this section'):
+            on_text('Checking the transition…')
+            if not self.release.wait(15):
+                raise RuntimeError('Test release timed out.')
+            raise RuntimeError('Could not finish the measurement. Try again.')
+        if prompt.startswith('Should'):
+            review = snapshot['reviewAtQuestion']
+            assert review['monitor'] == 'B' and review['stage'] == 'audition'
+            assert [e['selected'] for e in review['changes']] == [True, True, False]
+            assert all('Take ' not in str(c) for c in review['changes'])
+            return "Both one-second fades are selected. The master stays at 0 dB. Keep the fades if the join sounds even."
         if prompt.startswith('Where'):
             result = call('measure_region', region)
             assert result['duration'] == 1
@@ -74,6 +88,13 @@ def capture(page, studio, output):
     def allow_local(route):
         url = urlsplit(route.request.url)
         if url.netloc == studio.local_host and url.scheme == 'http':
+            if url.path == '/api/production':
+                return route.fulfill(json={'stems': True, 'effects':[{'key':'demo', 'name':'Studio filter'}]})
+            if url.path == '/api/inspect':
+                params = ['Input', 'Low cut', 'Warmth', 'Drive', 'Release', 'Color', 'Output']
+                return route.fulfill(json={'effects':['Studio filter'], 'parameters':[
+                    {'id':i,'name':name,'value':v} for i,(name,v) in
+                    enumerate(zip(params,[.5,.12,.3,.26,.72,.47,.5]))]})
             return route.continue_()
         errors.append('Unexpected external request')
         route.abort()
@@ -85,7 +106,14 @@ def capture(page, studio, output):
     expect(el('#timeline .lane')).to_have_count(2)
 
     def action(name):
+        if name == 'close':
+            page.evaluate("""() => {
+                window.galleryClosed = new Promise(resolve =>
+                  dialog.addEventListener('close', () => resolve(true), {once:true}))
+            }""")
         el(f'button[data-act="{name}"]:visible').first.click()
+        if name == 'close':
+            page.evaluate('window.galleryClosed')
 
     def shot(key, title, detail):
         page.mouse.move(1, 1)
@@ -112,6 +140,23 @@ def capture(page, studio, output):
             expect(el('.chatError')).to_have_count(0)
         assert page.evaluate('chatTurns.at(-1).prompt') == text
 
+    shot('foxfire', 'Two-section arrangement', 'Bundled demonstration with the editing range selected.')
+    action('project')
+    shot('project', 'Project and credits', 'File actions and draft ownership.')
+    action('close')
+    # Import generated mono signals and an intentional decode error.
+    page.evaluate("""async () => {
+        const files=[220,440].map((hz,i)=>{
+            const b=engine.ctx.createBuffer(1,96000,48000)
+            const x=b.getChannelData(0)
+            for(let k=0;k<x.length;k++)x[k]=.04*Math.sin(k*hz*2*Math.PI/48000)
+            return new File([engine.wav(b,true)],['Low tone.wav','High tone.wav'][i])
+        })
+        await prepareImports([...files,new File(['invalid'],'Unreadable.wav')])
+    }""")
+    expect(el('.importFiles .skipped')).to_have_count(1)
+    shot('import', 'Import audio', 'Two test signals and one unreadable source. No project data is replaced.')
+    action('close')
     page.evaluate((HERE / 'gallery_session.js').read_text(encoding='utf-8'))
     expect(el('#timeline .clip canvas')).to_have_count(4)
     shot('arrangement', 'Multitrack arrangement', 'Four synthetic noise tracks, an active loop and the Keys inspector.')
@@ -119,6 +164,14 @@ def capture(page, studio, output):
     action('panel')
     expect(el('#console .strip')).to_have_count(5)
     shot('mixer', 'Mixer and EQ', 'Four channels and the master bus with the assistant collapsed. Playback is stopped.')
+    el('.plotLabel').click()
+    el('.rack [data-param=low]').press('ArrowRight')
+    assert page.evaluate('mix.tracks[2].low===-2.9')
+    shot('eq', 'EQ, compression and space', 'Keys low shelf nudged 0.1 dB. The graph uses the generated source.')
+    action('undo')
+    page.set_viewport_size(dict(width=1280,height=720))
+    shot('mixer-short', 'Four channels plus master', 'Pinned output with the processor open in a short window.')
+    page.set_viewport_size(dict(width=1600,height=1000))
     action('panel')
     el('#workspaceModes [data-view=arrange]').click()
     action('produce')
@@ -127,8 +180,26 @@ def capture(page, studio, output):
     expect(el('#deviceApply')).to_be_enabled()
     el('#audioArmed').fill('1, 2')
     shot('recording', 'Record inputs', 'Mock audio device with two inputs armed. No recording was started.')
+    el('#deviceApply').click()
+    expect(el('#takeTime')).to_be_visible()
+    shot('input', 'Live input meters', 'Simulated capture only. Both test channels are discarded.')
+    el('#takeDiscard').click()
+    expect(el('dialog')).to_be_hidden()
+    action('produce')
+    el('[data-tool=parts]').click()
+    expect(el('#capacity')).to_be_visible()
+    shot('stems', 'Separate stems', 'Model availability is simulated. No separation is run.')
+    action('close')
+    action('produce')
+    el('[data-tool=fx]').click()
+    el('#fxChoose').wait_for()
+    el('#processGo').click()
+    expect(el('#fxParams')).to_be_visible()
+    shot('effects','VST3 controls','Simulated effect parameters. No third-party plugin runs.')
     action('close')
 
+    # Confirm replacement of the edited synthetic mix when switching demos.
+    page.on('dialog', lambda d: d.accept())
     # Populate the actual editors through their note grid and automation controls.
     for voice, test_notes in [('keys', [(60, 0), (64, 0), (67, 0), (62, 4), (65, 4), (69, 4),
                                       (60, 8), (64, 8), (67, 8), (59, 12), (62, 12), (67, 12)]),
@@ -220,6 +291,7 @@ def capture(page, studio, output):
     shot('codex-compact', 'Narrow window', 'The assistant shares the workspace at 860 × 720, with the transcript scrolled down.')
     page.set_viewport_size(dict(width=1600, height=1000))
     action('versions')
+    shot('versions', 'Versions and exports', 'Compare against an earlier mix or save a new snapshot.')
     action('decisions')
     expect(el('[data-act=toggleOne]')).to_have_count(3)
     shot('decisions', 'Mix decisions', 'Each accepted change can be reversed independently.')
@@ -234,7 +306,6 @@ def capture(page, studio, output):
 
     # A second, independent song grant. Its scripted answer must reflect the
     # two edits actually kept and must never claim acceptance of the master.
-    page.on('dialog', lambda d: d.accept())
     action('project')
     action('demo')
     expect(el('dialog')).to_be_hidden()
@@ -247,6 +318,7 @@ def capture(page, studio, output):
     message('Stage two fades and an optional master cut for comparison.')
     action('export')
     expect(el('.exportScope')).to_contain_text('Pending · excluded')
+    shot('pending-export', 'Pending proposal excluded', 'The working mix can be rendered before starting audition.')
     action('close')
     action('auditionOffer')
     action('stop')
@@ -255,10 +327,11 @@ def capture(page, studio, output):
     el('[data-edit="2"]').uncheck()
     page.wait_for_function('proposal.measurement?.b && !proposal.measuring')
     assert page.evaluate('listenA && matchingActive() && !mix.master && !proposal.mix.master')
+    shot('original', 'Listen to A', 'Selection changes keep A monitored. Matching resumes after measurement.')
     page.keyboard.press('b')
     expect(el('#compare')).to_contain_text('B · Preview')
     el('#inspect [data-tab=clip]').click()
-    for w, h in [(1440, 900), (1280, 720), (860, 720)]:
+    for w, h in [(1920,1080), (1600,1000), (1440,900), (1366,768), (1280,720), (1024,768), (860,720)]:
         page.set_viewport_size(dict(width=w, height=h))
         expect(el('.adjustRow')).to_have_count(3)
         expect(el('.chatCompare b')).to_have_count(6)
@@ -268,6 +341,13 @@ def capture(page, studio, output):
                 expect(node).to_be_in_viewport(ratio=.99)
         expect(el('[data-act=keep]')).to_contain_text('Keep 2 changes')
         shot(f'partial-{w}', 'Review two changes', 'Gain excluded, preview selected and measured again.')
+    el('#aside [data-page=chat]').click()
+    expect(el('.chatComposer [data-act=send]')).to_be_enabled()
+    message('Should I keep both fades and leave the master alone?')
+    expect(el('.agentMessage').last).to_contain_text('Both one-second fades')
+    expect(el('[data-act=returnReview]')).to_be_in_viewport()
+    shot('question', 'Ask about a preview', 'An active audition accepts questions. A new proposal cannot replace it.')
+    action('returnReview')
     page.set_viewport_size(dict(width=1440, height=900))
     action('keep')
     expect(el('.chatDecision')).to_contain_text('Kept 2 of 3 changes')
@@ -275,6 +355,9 @@ def capture(page, studio, output):
     assert page.evaluate('project.passes[0].changes.length === 2 && mix.master === 0')
     message('Confirm partial approval. What changed?')
     expect(el('.agentMessage').last).to_contain_text('master is still at 0 dB')
+    el('.chatDecision').evaluate("node => node.scrollIntoView({block:'start'})")
+    expect(el('.chatDecision')).to_be_in_viewport(ratio=.99)
+    expect(el('.agentMessage').last).to_be_in_viewport(ratio=.99)
     shot('partial-chat', 'Partial approval', 'Two accepted fades and the original master gain.')
     action('viewPass')
     expect(el('.passRow')).to_have_count(3)
@@ -290,12 +373,35 @@ def capture(page, studio, output):
     expect(el('.chatDecision')).not_to_contain_text('1 of 2 kept edits active')
     action('redo')
     expect(el('.chatDecision')).to_contain_text('1 of 2 kept edits active')
-    action('undo')
+    action('viewPass')
+    action('toggleOne')
+    expect(el('.passCount')).to_contain_text('2 kept / 2 active')
+    shot('restore', 'Fade restored', 'Both accepted changes are active again. Master gain was skipped.')
     action('export')
     expect(el('.exportScope')).to_contain_text('Full song · 00:35.00')
     expect(el('.exportScope')).to_contain_text('Ignored')
     shot('partial-export', 'Check export', 'Both fades restored. The loop and monitor gain are excluded.')
+    with page.expect_download() as event:
+        action('render')
+    assert event.value.suggested_filename.endswith('.wav')
+    expect(el('#dialogtitle')).to_have_text('Render verified')
+    expect(el('.levelSummary')).to_contain_text('dBTP')
+    shot('verified', 'Render verified', 'Calibration WAV decoded and checked inside the disposable profile.')
     action('close')
+    el('#aside [data-page=chat]').click()
+    el('#request').fill('Check this section once more.')
+    el('#request').press('Enter')
+    expect(el('.agentMessage').last).to_have_text('Checking the transition…')
+    try:
+        if el('[data-act=latest]').is_visible():
+            action('latest')
+        expect(el('.agentMessage').last).to_be_in_viewport(ratio=.99)
+        shot('working', 'Reply in progress', 'The editor remains available. Stop cancels the current turn.')
+    finally:
+        studio.pairing.session.release.set()
+    expect(el('.chatError').last).to_contain_text('Try again')
+    expect(el('.chatError').last).to_be_in_viewport(ratio=.99)
+    shot('error', 'Interrupted measurement', 'Scripted failure with the previous conversation intact.')
     action('connect')
     action('disableLink')
     action('close')
@@ -308,6 +414,12 @@ def capture(page, studio, output):
     expect(el('.exportScope')).to_contain_text('Keys')
     expect(el('.exportScope')).not_to_contain_text('Drums')
     shot('solo-export', 'Solo export', 'Only the soloed Keys channel will be audible.')
+    action('close')
+    action('project')
+    action('new')
+    expect(el('dialog')).to_be_hidden()
+    expect(el('#timeline .clip')).to_have_count(0)
+    shot('empty', 'Start a song', 'Empty arrangement before importing or recording.')
     assert not errors, errors
     return shots, transcript
 
