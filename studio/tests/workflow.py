@@ -131,7 +131,7 @@ def run(page, tmp):
     drag(el('[data-param="pan"]'), 0, -33)
     assert get('mix.tracks[0].pan') > edited['tracks'][0]['pan']
     action('undo').click()
-    drag(el('.clip').nth(1), -el('.ruler').bounding_box()['width'] / 35, 0)
+    drag(el('.clip').nth(1), -el('.ruler').bounding_box()['width'] / get('geometry().visible'), 0)
     moved = get('mix.tracks[1]')
     assert abs(moved['start'] - 16) < 0.11
     assert moved['in'] == edited['tracks'][1]['in'] and moved['out'] == edited['tracks'][1]['out']

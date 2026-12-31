@@ -23,7 +23,7 @@ function split(){
   },key)
 }
 function help(){
-  modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],['Esc','Cancel a drag, close a dialog or hide the assistant']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. AI engineer accepts a model reply or connects through the optional local launcher. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
+  modal('Studio shortcuts','<div class="keys">'+[['1 / 2','Arrange or Mixer'],['Space','Play or pause'],['L','Toggle loop'],['S','Split selected clip'],['A / B','Reference or working mix'],['← / →','Seek by one second'],['Shift + drag','Move without snapping'],['+ / − / F','Zoom in, out or fit'],['Ctrl D / Delete','Duplicate or remove a clip'],['Ctrl Z / Ctrl Shift Z','Undo or redo'],['Ctrl S','Download project'],...(hasCaption?[['F11','Enter or leave immersive mode'],['Alt + Space','Windows system menu']]:[]),['Esc','Close a menu or dialog, cancel a drag, leave immersive mode or hide the assistant']].map(([k,d])=>'<div><kbd>'+k+'</kbd>'+d+'</div>').join('')+'</div><p>Drag the ruler to loop a range. Drag the clip body to move it, the side grips to trim it, or the top dots to fade. Use the Clip timing tab for exact values. Drag a knob vertically or use arrow keys. Double-click to reset.</p><p>Quick tools use rules. Choose Codex and enable the current song to ask for a mix. You decide which changes to keep. A stereo mix has one set of controls. Import separate stems to adjust instruments independently.</p><p>Demo excerpts from Foxfire by Arc Relay, a Kickfox original. No source is overwritten. Save a project to keep audio with your edits.</p><details><summary>License notices</summary><pre>'+esc($('#licenses').textContent)+'</pre></details>')
 }
 function fixOrder(idx){
   const rows=$$('#dialog .listrow')
@@ -37,7 +37,8 @@ function fixOrder(idx){
 }
 function toggleDock(){
   const hidden=$('#app').classList.toggle('hiddenPanel')
-  if(hidden)$('#connect').focus({preventScroll:true})
+  if(proposal)$('#reviewCount').hidden=!hidden
+  if(hidden)(hasCaption?$('.reopen'):$('#connect')).focus({preventScroll:true})
   else{
     const log=$('.chatLog')
     if(log)log.onscroll()
@@ -54,12 +55,16 @@ function switchDock(page){
   asidePage=page;drawAside()
   $('#aside [data-page="'+page+'"]')?.focus({preventScroll:true})
 }
-async function act(b){
-  const op=b.dataset.act,i=+b.dataset.index,k=b.closest('[data-track]')?.dataset.track
+async function act(b,op=b.dataset.act){
+  const i=+b.dataset.index,k=b.closest('[data-track]')?.dataset.track
   if(!ready&&!['recover','originalDemo','close'].includes(op))return
   switch(op){
     case 'close':dialog.close();break
     case 'project':projectMenu();break
+    case 'more':toggleMore();break
+    case 'leaveImmersive':windowAction('exit');break
+    case 'inspector':$('#desk').classList.toggle('compactDesk');drawTop();break
+    case 'joinFocus':if(zoom>1)zoomTo(1);else if(focusJoin(transitionPair()||overlapPair()))redraw();break
     case 'compose':openComposer();break
     case 'record':await openRecording();break
     case 'produce':openProduction();break
@@ -83,7 +88,12 @@ async function act(b){
     case 'openChannel':selectMixer(k);break
     case 'overlapListen':auditionOverlap();break
     case 'addTrack':importAsTrack=true;$('#importFiles').click();break
-    case 'import':importAsTrack=false;$('#importFiles').click();break
+    case 'import':
+      if(window.kickfoxCaption&&!navigator.userActivation.isActive&&!dialog.open){
+        modal('Import audio','<div class="actions">'+btn('import','plus','Choose audio files','primary')+'</div>');break
+      }
+      if(dialog.open)dialog.close()
+      importAsTrack=false;$('#importFiles').click();break
     case 'auditionFile':{
       stopFile()
       const buffer=importBatch[i].buffer
@@ -114,6 +124,8 @@ async function act(b){
       break
     }
     case 'dockTab':switchDock(b.dataset.page);break
+    case 'askReview':switchDock('chat');$('.chatComposer textarea')?.focus({preventScroll:true});break
+    case 'meterScope':toggleMeterScope();break
     case 'returnReview':switchDock('review');break
     case 'latest':chatScroll();$('#request')?.focus({preventScroll:true});break
     case 'toggleOne':toggleOne(i);break
@@ -241,7 +253,7 @@ function press(action){
   if(b)b.click()
 }
 window.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229)return
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||!moreMenu.hidden)return
   const meta=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
   if(dialog.open){
     if(k==='enter'&&e.target.matches('input[type=text],input[type=number],input:not([type])')){e.preventDefault();dialog.querySelector('.primary,button[data-act="rename"]')?.click()}
@@ -252,6 +264,7 @@ window.addEventListener('keydown',e=>{
     if(drag)endDrag(true)
     else if(knobDrag||curveDrag){knobDrag=curveDrag=liveEdit=null;sync()}
     else if($('#chatMenu')?.open){$('#chatMenu').open=false;$('#chatMenu summary').focus()}
+    else if(document.body.classList.contains('immersive'))windowAction('exit')
     else if(!$('#app').classList.contains('hiddenPanel')&&(!e.target.matches('input,select,textarea')||e.target.closest('#aside')))toggleDock()
     return
   }
@@ -317,6 +330,8 @@ async function boot(){
     else await demo()
   }finally{$('#app').inert=false}
   initLink();requestAnimationFrame(animate)
+  if(window.kickfoxHelperUnavailable)tip('Studio opened offline. Check the application folder to restore Codex and local tools.')
+  else if(window.kickfoxTemporaryDraft)tip('This window has separate autosaves. Use Ctrl+S to keep a project file.')
   if(token)try{api=await (await bridge('status')).json();if(!proposal&&agentMode==='ai')drawAside()}catch{tip('Desktop helper unavailable. Local editing is still available.')}
 }
 boot().catch(e=>{statusText('Could not open audio');error(e)})

@@ -113,8 +113,11 @@ def exercise(page, args):
         page.click('#deviceApply')
         expect(page.locator('#liveInput kbd').first).to_have_text('-12.0')
         expect(page.locator('#liveInput kbd').last).to_have_text('-6.0')
+        assert state('window.kickfoxCloseState()') == 2
         page.click('#takeStop')
         until("!dialog.open && mix.tracks.length===4")
+        until('saveTimer==null')
+        assert state('window.kickfoxCloseState()') == 1  # Warn, without blocking after capture
         assert state("mix.tracks[2].start===mix.tracks[3].start && mix.tracks[3].out===.1")
         assert state("engine.buffers.get(mix.tracks[2].media).numberOfChannels===1")
         assert state("engine.buffers.get(mix.tracks[3].media).getChannelData(0)[200]===-.5")

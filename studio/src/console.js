@@ -10,29 +10,39 @@ const axes=[['low',150,'Low'],['mid',1000,'Mid'],['high',6000,'High']]
 function setWorkspace(view){
   if(!['arrange','mix'].includes(view)||workspace===view)return
   if(knobDrag||liveEdit||curveDrag||drag)return tip('Finish the current edit first.')
-  if(workspace==='arrange')viewport().timeline=$('.lanes')?.scrollTop||0
-  else {
+  const app=$('#app'),state=viewport()
+  if(workspace==='arrange'){
+    state.timeline=$('.lanes')?.scrollTop||0
+    state.arrangeDockHidden=app.classList.contains('hiddenPanel')
+    app.classList.add('hiddenPanel')
+  }else {
+    // A review started in Mixer must remain available when returning to Arrange.
+    app.classList.toggle('hiddenPanel',!!state.arrangeDockHidden&&!proposal&&!incoming)
     viewport().bank=$('.channelBank')?.scrollLeft||0
     viewport().rack=$('.rack')?.scrollTop||0
   }
   workspace=view
   mixerTrack=selection
   redraw()
-  $('#workspaceModes [data-view="'+view+'"]').focus({preventScroll:true})
+  const mode=$('#workspaceModes [data-view="'+view+'"]')
+  if(mode?.getClientRects().length)mode.focus({preventScroll:true})
+  else if(document.activeElement===document.body)(view==='mix'?$('.channelToggle'):$('.clip.selected'))?.focus({preventScroll:true})
 }
 function updateWorkspace(){
   const mixer=workspace==='mix'
   $('#app').dataset.view=workspace
   $('#workspaceTitle').textContent=mixer?'Channels':'Arrangement'
   for(let el of $$('#workspaceModes button'))el.setAttribute('aria-pressed',el.dataset.view===workspace)
-  for(let q of ['#editActions','#zoomActions','#timeline','#inspect'])$(q).hidden=mixer
+  for(let q of ['#editActions','#zoomActions','#songRail','#timeline','#inspect'])$(q).hidden=mixer
   $('#console').hidden=$('#mixerActions').hidden=!mixer
   if(mixer){
     $('#inspect').replaceChildren();$('#timeline').replaceChildren()
-    const n=audible().tracks.length
+    const n=audible().tracks.length,locked=frozen()?'disabled':''
     $('#mixerActions').innerHTML='<small class="bankCount">'+n+' track'+(n===1?'':'s')+' + master</small>'+
-      '<button type="button" class="channelToggle mini" aria-pressed="false" title="Show or hide channel processing" '+(n?'':'disabled')+'>'+icon('sliders-horizontal',16)+'<span>Channel</span></button>'+
-      btn('soloClear','','Clear solos','mini','Clear all solos',frozen()||!mix.tracks.some(t=>t.solo)?'disabled':'')+btn('allUnmute','','Unmute all','mini','Unmute all',frozen()||!mix.tracks.some(t=>t.mute)?'disabled':'')+btn('addTrack','plus','Add track','mini','Add track',frozen()?'disabled':'')
+      '<button type="button" class="channelToggle mini" aria-label="Channel processing" aria-pressed="false" title="Show or hide channel processing" '+(n?'':'disabled')+'>'+icon('sliders-horizontal',16)+'<span>Processing</span></button>'+
+      (mix.tracks.some(t=>t.solo)?btn('soloClear','','Clear solos','mini','Clear all solos',locked):'')+
+      (mix.tracks.some(t=>t.mute)?btn('allUnmute','','Unmute all','mini','Unmute all',locked):'')+
+      btn('addTrack','plus','','mini','Add track',locked)
   }else {meterNodes=[];$('#console').replaceChildren()}
 }
 function selectMixer(k){
@@ -56,17 +66,18 @@ function strip(track,i,locked,solo){
   const title=master?'Master':track.name,tone=master?'var(--ink)':trackColor(track),key=master?'master':track.id
   const status=master?'':track.mute?'Muted':solo&&!track.solo?'Solo off':''
   const parts=master?
-    '<div class="busHeader">'+icon('headphones',17)+'<b>Master</b></div><div class="guard" title="Soft clip · −1 dBFS ceiling"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">Guard</label></div>':
-    '<button class="stripSelect" data-act="openChannel" aria-pressed="'+(mixerTrack===key)+'" title="Edit '+esc(title)+'"><small>'+z(i+1)+'</small><b>'+esc(title)+'</b></button>'+
+    '<div class="busHeader">'+icon('headphones',17)+'<b>Master</b></div><div class="guard" title="Soft clip · −1 dBFS ceiling"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">'+icon('shield-check',16)+'Guard</label></div>':
+    '<button class="stripSelect" data-act="openChannel" aria-pressed="'+(mixerTrack===key)+'" title="Edit '+esc(title)+'"><small>'+z(i+1)+'</small>'+icon(channelIcon(track),17)+'<b>'+esc(title)+'</b></button>'+
     '<div class="row switches">'+btn('mute','','M','',track.mute?'Unmute '+title:'Mute '+title,'aria-pressed="'+track.mute+'" '+locked)+btn('solo','','S','',track.solo?'Unsolo '+title:'Solo '+title,'aria-pressed="'+track.solo+'" '+locked)+'</div>'
   const [min,max,step]=bounds[field]
   const scale=[12,6,0,-6,-12,-18,-24,-36,-48,-60].map(v=>'<span style="top:'+(max-v)*100/(max-min)+'%">'+(v>0?'+':'')+v+'</span>').join('')
   return '<section class="strip '+(master?'bus':mixerTrack===key?'lit':'')+'" data-track="'+esc(key)+'" aria-label="'+esc(title)+'" style="--tone:'+tone+'">'+parts+
     '<div class="trimSpace">'+(master?'<div class="stereoStatus">'+icon('audio-lines',26)+'<small>Stereo</small></div>':dial('pan',track.pan,locked))+'</div>'+
-    '<div class="channelPeak" data-status="'+status+'" title="Peak · dBFS">'+(status||'−∞ dBFS')+'</div>'+
+
     '<div class="faderArea"><div class="scale" aria-hidden="true">'+scale+'</div><div class="fader"><input type="range" orient="vertical" aria-orientation="vertical" min="'+min+'" max="'+max+'" step="'+step+'" data-param="'+field+'" value="'+gain+'" aria-valuetext="'+pretty(field,gain)+'" aria-label="'+esc(title)+' gain" '+locked+'></div>'+
     '<div class="VU"><div><i></i></div>'+(master?'<div><i></i></div>':'')+'</div></div>'+
-    '<output class="faderLabel">'+pretty(field,gain)+'</output></section>'
+    '<output class="faderLabel">'+pretty(field,gain)+'</output>'+
+    '<div class="channelPeak" data-status="'+status+'" title="Peak · dBFS">'+(status||'−∞ dBFS')+'</div></section>'
 }
 function processor(track,index,locked){
   function slider(key,title,detail=''){
@@ -77,14 +88,14 @@ function processor(track,index,locked){
   }
   const bands=axes.map(([key,hz,name])=>slider(key,name,hz>=1000?hz/1000+' kHz':hz+' Hz')).join('')
   return '<div class="rack" data-track="'+esc(track.id)+'" style="--tone:'+trackColor(track)+'">'+
-    '<div class="rackTitle"><h2 title="'+esc(track.name)+'">'+esc(track.name)+'</h2><small>/ &nbsp;Channel '+z(index+1)+'</small><div class="grow"></div>'+
+    '<div class="rackTitle">'+icon(channelIcon(track),20)+'<h2 title="'+esc(track.name)+'">'+esc(track.name)+'</h2><small>/ &nbsp;Channel '+z(index+1)+'</small><div class="grow"></div>'+
     btn('resetChannel','rotate-ccw','Reset','line','Reset EQ, compression and room',locked)+'</div>'+
     '<div class="rackSection"><div class="row"><h3>Equalizer</h3><div class="grow"></div>'+
     '<button class="plotLabel" type="button" title="Show relative source energy behind the EQ curve" aria-pressed="'+!!viewport().spectrum+'">'+icon('chart-no-axes-combined',15)+'Spectrum</button>'+
     '<button class="flatEQ" title="Set all three EQ bands to 0 dB" type="button" '+locked+'>Flat EQ</button></div>'+
     '<div class="response"><canvas id="curve" aria-label="EQ gain in decibels at 150 Hz, 1 kHz and 6 kHz" role="img"></canvas></div>'+
-    '<div class="rackDials">'+bands+'</div></div>'+
-    '<div class="rackFloor"><h3>Dynamics &amp; space</h3><div class="rackDials">'+slider('compress','Compression')+slider('space','Room')+'</div></div></div>'
+    '<small class="curveCaption">EQ response · dB / Hz</small><div class="rackDials">'+bands+'</div></div>'+
+    '<div class="rackFloor"><h3>Dynamics &amp; space</h3><div class="rackDials">'+slider('compress','Compression')+slider('space','Room send')+'</div></div></div>'
 }
 $('#console').addEventListener('click',e=>{
   const toggle=e.target.closest('.plotLabel')
@@ -151,7 +162,8 @@ function animateConsole(peaks){
     const [min,max]=bounds[bus?'master':'gain']
     const left=bus?peaks.left:peaks.tracks[key]||0
     const peak=db(bus?Math.max(left,peaks.right):left)
-    const label=info.dataset.status||(peak<=-90?'−∞ dBFS':peak>0?'CLIP':peak.toFixed(1)+' dBFS')
+    const idle=bus?'Stereo':'To master'
+    const label=info.dataset.status||(peak<=-90?(engine.playing?'−∞ dBFS':idle):peak>0?'CLIP':peak.toFixed(1)+' dBFS')
     if(info.textContent!==label){
       info.textContent=label
       info.classList.toggle('hot',peak>0)
@@ -213,7 +225,8 @@ function drawCurve(t){
   if(!canvas||!t||!canvas.clientWidth)return
   const w=canvas.clientWidth,h=canvas.clientHeight,pr=Math.min(2,devicePixelRatio||1),ctx=canvas.getContext('2d')
   canvas.width=w*pr;canvas.height=h*pr;ctx.scale(pr,pr)
-  const x=f=>Math.log10(f/20)/3*(w-43)+28,y=v=>(12-v)/24*(h-38)+14
+  const left=w<365?32:42,right=w-24,top=19,bottom=h-36
+  const x=f=>Math.log10(f/20)/3*(right-left)+left,y=v=>top+(12-v)/24*(bottom-top)
   const n=240,freq=Float32Array.from({length:n+1},(_,j)=>20*1000**(j/n)),g=new Float32Array(n+1)
   for(let i=0;i<3;i++){
     const filt=new BiquadFilterNode(engine.ctx,{type:['lowshelf','peaking','highshelf'][i],frequency:axes[i][1],Q:1,gain:t[axes[i][0]]})
@@ -222,29 +235,34 @@ function drawCurve(t){
     amp.forEach((v,j)=>g[j]+=db(v))
   }
   function rule(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
-  ctx.fillStyle='#b1bdc9';ctx.font='11px Consolas,monospace'
+  ctx.fillStyle='#b1bdc9';ctx.font=(w<365?'11px ':'12px ')+getComputedStyle(canvas).getPropertyValue('--mono').trim()
+  ctx.strokeStyle='#1d2630'
+  for(const base of [10,100,1000])for(let i=2;i<10;i++)rule(x(base*i),top,x(base*i),bottom)
   for(let a of [12,6,0,-6,-12]){
     ctx.strokeStyle=a===0?'#566371':'#2d373f'
-    ctx.textAlign='right';ctx.fillText((a>0?'+':'')+a,22,y(a)+3);rule(28,y(a),w-15,y(a))
+    ctx.textAlign='right';ctx.fillText((a>0?'+':'')+a,left-8,y(a)+3);rule(left,y(a),right,y(a))
   }
   ctx.strokeStyle='#2d373f'
   for(let f of [20,50,100,200,500,1000,2000,5000,10000,20000]){
-    if(w<400&&[50,200,2000,10000].includes(f))continue
-    ctx.textAlign='center';ctx.fillText(f<1000?f:f/1000+'k',x(f),h-7);rule(x(f),y(12),x(f),y(-12))
+    rule(x(f),y(12),x(f),y(-12))
+    if(w<400&&[20,100,500,2000,10000].includes(f))continue
+    ctx.textAlign='center';ctx.fillText(f<1000?f:f/1000+'k',x(f),bottom+16)
   }
   const tone=trackColor(t)
   if(viewport().spectrum){
     const data=spectrum(t)
-    ctx.beginPath();ctx.moveTo(28,y(-12))
+    ctx.beginPath();ctx.moveTo(left,bottom)
     data.forEach((v,i)=>ctx.lineTo(x(20*1000**(i/(data.length-1))),y(-12+v*21)))
-    ctx.lineTo(w-15,y(-12));ctx.fillStyle='#aab6c435';ctx.fill()
+    ctx.lineTo(right,bottom);ctx.fillStyle='#aab6c435';ctx.fill()
   }
-  const fill=ctx.createLinearGradient(0,y(12),0,y(-12))
-  fill.addColorStop(0,tone+'66');fill.addColorStop(1,tone+'04')
+  ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip()
   ctx.beginPath();ctx.lineWidth=2;ctx.strokeStyle=tone
   for(let i=0;i<=n;i++)ctx.lineTo(x(freq[i]),y(g[i]))
   ctx.stroke()
-  ctx.lineTo(w-15,y(-12));ctx.lineTo(28,y(-12));ctx.fillStyle=fill;ctx.fill()
+  ctx.lineTo(right,y(0));ctx.lineTo(left,y(0));ctx.fillStyle=tone+'26';ctx.fill()
+  ctx.restore()
+  ctx.strokeStyle=tone;ctx.lineWidth=2
+  canvas.dbPerPixel=24/(bottom-top)
   canvas.anchors=[]
   axes.forEach(([k,f],j)=>{
     const xx=x(f),yy=y(g[Math.round(n*Math.log10(f/20)/3)])
@@ -252,27 +270,6 @@ function drawCurve(t){
     ctx.beginPath();ctx.arc(xx,yy,5,0,Math.PI*2);ctx.fillStyle='#101418';ctx.fill();ctx.stroke()
   })
 }
-function drawOverview(){
-  const c=$('#sweep')
-  if(!c||!c.clientWidth)return
-  const d=dur(),m=audible(),w=c.width=c.clientWidth*2,h=c.height=c.clientHeight*2
-  $('#scrub').max=d||1
-  if(!d)return
-  const ctx=c.getContext('2d')
-  for(let t of m.tracks){
-    const buf=engine.buffers.get(t.media),samples=buf.getChannelData(0)
-    const l=Math.floor(t.start/d*w),r=Math.ceil(end(t)/d*w)
-    ctx.fillStyle=trackColor(t);ctx.globalAlpha=t.mute?.2:.8
-    for(let i=l;i<r;i+=4){
-      let v=0
-      const s=Math.floor((t.in+(i-l)/(r-l)*span(t))*buf.sampleRate)
-      for(let f=s;f<s+700;f+=7)v=Math.max(v,Math.abs(samples[f]||0))
-      const height=Math.max(2,Math.min(h,h*v*1.9))
-      ctx.fillRect(i,(h-height)/2,2.5,height)
-    }
-  }
-}
-$('#scrub').oninput=e=>seek(Number(e.target.value))
 new ResizeObserver(()=>{if(ready){drawOverview();if(workspace==='mix')mixerLayout()}}).observe($('#desk'))
 function overlapPair(){
   const pairs=[]
@@ -287,7 +284,7 @@ function overlapHint(){
 }
 function auditionOverlap(){
   const {a,b}=overlapPair()
-  range=[Math.max(0,b.start-3),Math.min(end(a)+3,dur())];loop=true;zoom=1;viewStart=0
+  range=[Math.max(0,b.start-3),Math.min(end(a)+3,dur())];loop=true;focusJoin()
   sync();engine.seek(range[0]);play(true).catch(error)
 }
 
@@ -305,7 +302,7 @@ $('#console').addEventListener('pointerdown',e=>{
   e.preventDefault()
   if(e.detail>1)return changeControl(el,0,true)
   e.target.setPointerCapture(e.pointerId)
-  curveDrag={el,id:e.pointerId,start:e.clientY,origin:+el.value,dbPerPixel:24/(e.target.clientHeight-38)/a.ratio}
+  curveDrag={el,id:e.pointerId,start:e.clientY,origin:+el.value,dbPerPixel:e.target.dbPerPixel/a.ratio}
 })
 $('#console').addEventListener('pointermove',e=>{
   const t=curveDrag

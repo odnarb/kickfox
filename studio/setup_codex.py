@@ -49,8 +49,8 @@ def find_codex():
                     for name in ("codex.exe", "codex.cmd") if (folder / name).is_file()), None)
     if not cli:
         raise ValueError("Cannot find codex.exe or codex.cmd on PATH or in the Windows npm or NVM "
-                         "folders. Run 'where.exe codex' in Git Bash and start Connect-Codex.cmd "
-                         "from the shell where 'codex --version' works.")
+                         "folders. Run 'where.exe codex' in the shell where 'codex --version' works "
+                         "and make that directory available on your Windows PATH.")
     if cli.lower().endswith(".cmd") and any(c in cli + str(ROOT) for c in "&|<>^%!"):
         raise ValueError("Use codex.exe or a path without shell metacharacters for the .cmd launcher.")
     return cli

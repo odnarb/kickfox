@@ -115,7 +115,11 @@ async function deviceDialog(recording){
   await refresh(true)
 }
 
+// A closed dialog can still be writing the take. Its elements also remain
+// mounted after completion, so the window cannot infer this from the DOM.
+let takeActive=false
 function recordingDialog({armed,capacity},start,initial){
+  takeActive=true
   modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
     armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞</kbd></div>').join('')+
     '<p>Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
@@ -169,6 +173,7 @@ function recordingDialog({armed,capacity},start,initial){
       await engine.request('recordCancel').catch(()=>{})
       dialog.close();error(e)
     }finally{
+      takeActive=false
       dialog.removeEventListener('cancel',escape)
       dialog.removeEventListener('close',close)
     }

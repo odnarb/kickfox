@@ -37,14 +37,38 @@ function dial(k,v,locked){
 function meter(m,locked){
   return '<label class="master"><span>Master</span><input type="range" min="-60" max="12" step=".1" data-param="master" aria-label="Master volume" value="'+m.master+'" '+locked+'><output>'+dbText(m.master)+'</output></label>'
 }
+// Plot the two audible envelopes over the actual overlap, including partial fades.
+function transitionInspector({a,b,len},m){
+  const tracks=[a,b].map(track=>m.tracks.find(item=>item.id===track.id))
+  const curves=tracks.map(t=>{
+    const points=[b.start,t.start+t.fadeIn,end(t)-t.fadeOut,end(a)]
+      .filter(s=>s>=b.start&&s<=end(a)).sort((x,y)=>x-y).map(s=>{
+        const level=Math.min(1,t.fadeIn?(s-t.start)/t.fadeIn:1,t.fadeOut?(end(t)-s)/t.fadeOut:1)
+        return rnd(100*(s-b.start)/len)+','+rnd(3+38*(1-level))
+      })
+    return '<polyline fill="none" stroke="'+trackColor(t)+'" stroke-width="2" vector-effect="non-scaling-stroke" points="'+points.join(' ')+'"/>'
+  })
+  const fields=tracks.map((t,i)=>{
+    const key=i?'fadeIn':'fadeOut',idx=proposal.edits.findIndex(e=>e.key===key&&mix.tracks[e.i]?.id===t.id)
+    return '<div style="--tone:'+trackColor(t)+'"><span>'+esc(t.name)+(i?' in':' out')+'</span>'+
+      '<button class="line" data-act="fineTune" data-index="'+idx+'" '+(listenA?'disabled':'')+'>'+reviewValue(key,t[key])+icon('chevron-down',13)+'</button></div>'
+  })
+  return '<div class="transition"><div><span>Overlap</span><b>'+rnd(b.start)+'–'+rnd(end(a))+' s</b></div>'+
+    '<svg viewBox="0 0 100 44" preserveAspectRatio="none" role="img" aria-label="Fade levels over the overlap">'+
+    '<path d="M50 0V44M0 22H100" stroke="#48525f" vector-effect="non-scaling-stroke" stroke-dasharray="2 4"/>'+curves.join('')+'</svg>'+fields.join('')+'</div>'
+}
 function drawInspector(){
   const m=audible(),t=m.tracks.find(o=>o.id===selection)||m.tracks[0],locked=frozen()?'disabled':''
+  const pair=transitionPair()
+  if(!pair&&inspector==='transition')inspector='clip'
   const previous=$('.clipFields')
   const keepFields=t&&!locked&&previous?.dataset.rev===mixRevision&&previous.dataset.id===t.id?
     Array.from(previous.querySelectorAll('input'),i=>[i.id,i.value]):[]
-  const tab=(key,text)=>btn('tab',null,text,key===inspector?'chosen':'',text,'data-tab="'+key+'" aria-pressed="'+(key===inspector)+'"')
+  const tab=(key,text)=>btn('tab',pair?(key==='transition'?'blend':'clock-3'):null,text,key===inspector?'chosen':'',text,'data-tab="'+key+'" aria-pressed="'+(key===inspector)+'"')
   let area=''
-  if(t&&inspector==='mixer'){
+  if(pair&&inspector==='transition'){
+    area=transitionInspector(pair,m)
+  }else if(t&&inspector==='mixer'){
     area='<div class="dials" style="--tone:'+trackColor(t)+'">'+['gain','pan','low','mid','high','compress','space'].map(k=>dial(k,t[k],locked)).join('')+'</div>'+meter(m,locked)
   }else if(t&&inspector==='clip'&&locked){
     area='<dl class="clipReadings">'+[['start','Start'],['in','Source in'],['out','Source out'],['fadeIn','Fade in'],['fadeOut','Fade out']].map(([k,l])=>{
@@ -56,9 +80,10 @@ function drawInspector(){
   }else if(t){
     area='<div class="masterTools">'+dial('master',m.master,locked)+'<div><label class="pair"><input id="limit" type="checkbox" '+(m.limit?'checked ':'')+locked+'>Peak guard</label><p>Soft clip · −1 dBFS ceiling</p></div><div>'+btn('analyze','activity','Measure mix','line')+btn('mastering','chart-spline','Mastering','line','Mastering',locked)+'<p id="analysis">Whole song · before encoding</p></div></div>'+meter(m,locked)
   }
-  $('#inspect').innerHTML='<div class="tabs row">'+tab('mixer','Track controls')+tab('clip','Clip timing')+tab('master','Master')+
+  $('#inspect').innerHTML='<div class="tabs row">'+(pair?tab('transition','Transition')+tab('clip','Clip timing'):
+    tab('mixer','Track controls')+tab('clip','Clip timing')+tab('master','Master'))+
     '<div class="grow"></div>'+(t?'<span class="selectedName" style="color:'+trackColor(t)+'">'+icon('audio-lines',15)+esc(t.name)+'</span>':'')+
-    (proposal?'<small class="monitorSide">'+(listenA?'A · Original':'B · Preview')+'</small>':btn('reset','rotate-ccw','','','Reset '+(inspector==='master'?'master':'track settings'),locked||(!t?'disabled':'')))+'</div><div class="controls">'+area+'</div>'
+    (proposal?'<small class="monitorSide">'+icon('headphones',14)+(listenA?'A · Current':'B · Preview')+'</small>':btn('reset','rotate-ccw','','','Reset '+(inspector==='master'?'master':'track settings'),locked||(!t?'disabled':'')))+'</div><div class="controls">'+area+'</div>'
   const fields=$('.clipFields')
   if(fields&&!locked){
     fields.dataset.rev=mixRevision;fields.dataset.id=t.id
@@ -116,6 +141,13 @@ function drawTop(){
   updateWorkspace();updateLink()
   const app=$('#app'),context=$('#editContext'),pair=workspace==='arrange'&&overlapPair()
   app.classList.toggle('auditioning',!!proposal)
+  const join=$('.joinFocus')
+  join.hidden=!pair||!proposal
+  join.innerHTML=icon('scan',15)+(zoom>1?'Full song':'Focus join')
+  const toggle=$('.inspectToggle')
+  toggle.innerHTML='<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="14" height="14" rx="2"/><path d="M2 10H16"/></svg>'
+  toggle.hidden=workspace==='mix'
+  toggle.setAttribute('aria-pressed',!$('#desk').classList.contains('compactDesk'))
   context.hidden=!pair&&!drag
   context.textContent=pair?'Overlap '+rnd(pair.b.start)+'–'+rnd(end(pair.a))+' s':''
   const disabled=(key,v)=>$$('button[data-act="'+key+'"]').forEach(el=>el.disabled=!!v)
@@ -135,16 +167,26 @@ function drawTop(){
 }
 function drawFoot(){
   const active=$('#compare').contains(document.activeElement)&&document.activeElement.dataset.act
-  const ab=proposal?['Original','Preview']:[project.versions[reference]?.name||'Original','Working mix']
+  const onMatch=document.activeElement.id==='match'
+  const ab=proposal?['Current','Preview']:[project.versions[reference]?.name||'Original','Working mix']
   const count=$('#reviewCount')
-  count.hidden=!proposal
+  count.hidden=!proposal||!$('#app').classList.contains('hiddenPanel')
   count.textContent=proposal?reviewCount()+'/'+proposal.edits.length:''
-  const monitor=proposal?(listenA?'A · ':'B · ')+ab[listenA?0:1]+(matchingActive()?' · Matched':proposal.match?' · Unmatched':''):ab[listenA?0:1]
-  $('#now').innerHTML='<div class="cover '+(project.demo?'fox':'')+'">'+(project.demo?'':icon('music-2',21))+'</div><div><b>'+esc(project.name)+'</b><small>'+esc(project.artist||'Local project')+'</small></div>'
-  $('#counter').innerHTML='<b id="elapsed">'+fmt(engine.position)+'</b><small> / '+fmt(dur())+'</small>'
+  const matched=matchingActive(),trim=audible().monitor||0
+  $('#masterGain').textContent=dbText(audible().master)
+  const monitor=proposal?(listenA?'A · ':'B · ')+ab[listenA?0:1]+(matched?' · Matched':' · Unmatched'):ab[listenA?0:1]
+  $('#counter').innerHTML='<b id="elapsed">'+fmt(engine.position)+'</b><small> / '+fmt(dur(),0)+'</small>'
   $('[data-act="loop"]').setAttribute('aria-pressed',loop)
-  $('#compare').innerHTML='<div class="seg compare">'+btn('a',null,'A','',ab[0],'aria-pressed="'+listenA+'" '+(!proposal&&!project.versions.length?'disabled':''))+btn('b',null,'B','',ab[1],'aria-pressed="'+!listenA+'" '+(proposal&&!reviewCount()?'disabled':''))+'</div><span title="'+esc(monitor)+'">'+esc(monitor)+'</span>'+btn('versions','history','','','Versions and exports',proposal?'disabled':'')+'<i class="divider"></i>'+btn('settings','headphones','','','Output and shortcuts')
+  const source=(key,index)=>btn(key,null,key.toUpperCase()+(proposal?'  '+ab[index]:''),'',ab[index],
+    'aria-pressed="'+(index===Number(!listenA))+'" '+(index===0&&!proposal&&!project.versions.length||index===1&&proposal&&!reviewCount()?'disabled':''))
+  const match=proposal?'<label class="matchListen"><input id="match" type="checkbox" aria-label="Match loudness" '+
+    (proposal.match?'checked ':'')+(!matchAvailable()||!reviewCount()?'disabled':'')+'>'+icon('headphones',16)+
+    '<span title="'+esc(monitor)+'">'+(matched?'Matched':proposal.measuring?'Measuring…':proposal.match?'Unmatched':'Match loudness')+
+    '<small>'+(trim?dbText(trim)+' · ':'')+'Monitor only</small></span></label>':'<span title="'+esc(monitor)+'">'+esc(monitor)+'</span>'
+  $('#compare').innerHTML='<div class="seg compare">'+source('a',0)+source('b',1)+'</div>'+match+
+    btn('versions','history','','','Versions and exports',proposal?'disabled':'')+btn('settings','headphones','','','Output and shortcuts')
   if(active)$('#compare [data-act="'+active+'"]')?.focus({preventScroll:true})
+  if(onMatch)$('#match')?.focus({preventScroll:true})
 }
 let aiModel='',typedReply='',instructions=''
 function reviewContext(p){
@@ -152,75 +194,86 @@ function reviewContext(p){
   const into=p.edits.find(e=>e.key==='fadeIn')
   if(out&&into&&out.i!==into.i){
     const left=mix.tracks[out.i],right=mix.tracks[into.i]
-    if(left.start<right.start&&right.start<end(left)&&end(left)<end(right)){
-      const full=!left.fadeOut&&!right.fadeIn&&left.start+left.fadeIn<=right.start&&end(right)-right.fadeOut>=end(left)
-      const gain=p.edits.some(x=>x.key==='master')
-      return {
-        title:'Overlap at '+rnd(right.start)+'–'+rnd(end(left))+' s',
-        summary:full&&gain?'Both clips play at full level at the join. Compare the fades before changing master gain.':
-          'Listen for a smooth handoff as the incoming clip fades in and the outgoing clip fades out.'
-      }
+    const start=right.start,stop=end(left)
+    if(left.start<start&&start<stop&&stop<end(right)){
+      const full=!left.fadeOut&&!right.fadeIn&&left.start+left.fadeIn<=start&&end(right)-right.fadeOut>=stop
+      const cut=p.edits.some(x=>x.key==='master'&&x.after<x.before)
+      const join=!p.edits.some(x=>x.key==='start')&&stop-start<=60&&stop-start>=.001?[start,stop]:null
+      const summary=full&&cut?
+        'Both takes play at full level from '+rnd(start)+' to '+rnd(stop)+' s. Try the two fades before cutting master gain.':
+        'Listen to the handoff from '+rnd(start)+' to '+rnd(stop)+' s as one take fades out and the next fades in.'
+      return {title:'Smooth the join',join,summary}
     }
   }
   return {title:p.requestId?'Mix proposal':p.title,summary:'Listen to the preview and choose which edits to keep.'}
 }
 function reviewValue(k,v){
   if(k==='pan')return v?rnd(Math.abs(v)*100)+'% '+(v>0?'R':'L'):'Center'
-  if(k==='start'||k.startsWith('fade'))return rnd(v)+' s'
+  if(k==='start'||k.startsWith('fade'))return v.toFixed(Number.isInteger(v*100)?2:3)+' s'
   if(['limit','compress','space'].includes(k))return pretty(k,v)
-  return (v>0?'+':'')+rnd(v)+' dB'
+  return (v>0?'+':'')+(Number.isInteger(v*10)?v.toFixed(1):rnd(v))+' dB'
 }
 function reviewEdit(x,i,pending){
-  const target=x.i===-1?'Master':mix.tracks[x.i].name
-  const title=target+' · '+(x.key==='master'?'Gain':names[x.key])
+  const track=x.i<0?null:mix.tracks[x.i]
+  const target=track?track.name:'Master',kind=x.key==='master'?'Gain':names[x.key]
+  const title=target+' · '+kind
   const before=reviewValue(x.key,x.before),after=reviewValue(x.key,x.after)
-  const reason={
-    fadeIn:'Ease in the incoming clip.',fadeOut:'Fade down the outgoing clip.',
-    master:x.after<x.before?'Lower the entire song.':'Raise the entire song.'
-  }[x.key]||explainChange(x)
-  const info='<div><b title="'+esc(title)+'">'+esc(title)+'</b><small>'+before+' → '+after+'</small><span id="editReason'+i+'">'+esc(reason)+'</span></div>'
-  if(pending)return '<div class="offered">'+info+'</div>'
-  return '<div class="adjustRow"><label class="change"><input type="checkbox" data-edit="'+i+'" '+(x.on?'checked':'')+
+  const reason=!x.on?'Excluded · stays at '+before:({
+    fadeIn:'Bring in the next take',fadeOut:'Ease out the first take',
+    master:x.after<x.before?'Lower the entire song':'Raise the entire song'
+  }[x.key]||explainChange(x))
+  const info='<div class="editInfo" style="--tone:'+(track?trackColor(track):'#dae2ed')+'">'+
+    '<div class="editName" title="'+esc(title)+'"><b>'+esc(target)+'</b> · '+esc(kind)+'</div>'+
+    '<small>'+before.replace(/ (s|dB)$/,'')+icon('arrow-right',13)+'<strong>'+after+'</strong></small>'+
+    '<span id="editReason'+i+'">'+esc(reason)+'</span></div>'
+  if(pending)return '<div class="offered">'+icon('arrow-right',16)+info+'</div>'
+  return '<div class="adjustRow'+(x.on?'':' skipped')+'"><label class="change"><input type="checkbox" data-edit="'+i+'" '+(x.on?'checked':'')+
     ' aria-describedby="editReason'+i+'" aria-label="'+esc(title+' '+before+' to '+after)+'">'+info+'</label>'+
     btn('fineTune',x.key==='limit'?'info':'pencil','','','Review '+title,'data-index="'+i+'"')+'</div>'
 }
 function readingHTML(p){
-  const a=p.measurement?.a||p.original,b=p.measurement?.b
+  const region=p.joinReading
+  const a=region?region.a:p.measurement?.a||p.original,b=region?region.b:p.measurement?.b
   const level=n=>Number.isFinite(n)?n.toFixed(2).replace('-','−'):'—'
-  const row=(unit,key)=>'<span>'+unit+'</span><b>'+level(a?.[key])+'</b><b>'+level(b?.[key])+'</b>'
+  const row=(name,unit,key)=>'<span>'+name+' <small>'+unit+'</small></span><b>'+level(a?.[key])+'</b><b>'+level(b?.[key])+'</b>'
   const message=p.measureFailed?'Measurement failed · Unmatched':p.measuring?'Updating · Unmatched':
-    !reviewCount(p)?'No changes selected':!matchAvailable(p)?'Loudness unavailable · Unmatched':'4× estimate · Before monitor matching'
-  return '<div class="chatCompare"><span>Master output</span><span>A · Original</span><span>B · Preview</span>'+
-    row('Loudness · LUFS','lufs')+row('True peak¹ · dBTP','truePeak')+row('Sample peak · dBFS','peak')+
+    !reviewCount(p)?'No changes selected':region?.failed?'Join measurement failed':region?.pending?'Measuring join…':
+    region?'Master output during the overlap. Monitor trim excluded.':!matchAvailable(p)?'Loudness unavailable · Unmatched':'¹ 4× estimate. Monitor trim excluded.'
+  return '<div class="chatCompare"><span>Before encoding</span><span>Current</span><span>Preview</span>'+
+    (region?row('RMS','dBFS','rms'):row('Loudness','LUFS','lufs')+row('True peak¹','dBTP','truePeak')+row('Sample peak','dBFS','peak'))+
     '</div><small class="readState" role="status">'+message+'</small>'
 }
 function reviewHTML(p=proposal){
   const pending=p===incoming,total=reviewCount(p)
   const origin=pending?(p.chatId?'Codex · Studio chat':'Codex · MCP'):p.source||'AI engineer'
   const context=reviewContext(p)
-  const summary=pending?'Working mix unchanged. Audition to select edits.':p.note||context.summary
+  const summary=pending?'Audition to select individual edits.':p.note||context.summary
   const buttons=pending?
-    btn('dismissOffer','','Dismiss','line')+btn('auditionOffer','play','Audition','primary'):
+    btn('dismissOffer','','Dismiss','line')+btn('auditionOffer','play','Audition changes','primary'):
     btn('reject','','Discard','line')+btn('keep','check','Keep '+total+' change'+(total===1?'':'s'),'primary','',total?'':'disabled')
-  const controls='<div class="seg switch">'+btn('a',null,'A  Original','','Original','aria-pressed="'+listenA+'"')+
-    btn('b',null,'B  Preview','','Preview','aria-pressed="'+!listenA+'" '+(total?'':'disabled'))+'</div>'+
-    '<label class="pair"><input type="checkbox" id="match" '+(p.match?'checked ':'')+(matchAvailable(p)?'':'disabled')+'>Match loudness<small>Monitor only</small></label>'
+  const question=linkEnabled?'<button class="askReview" data-act="askReview">'+icon('message-square-text',16)+
+    (pending?'Ask about these edits':'Ask about this preview')+icon('arrow-right',15)+'</button>':''
+  const scope=p.joinReading?context.join.map(rnd).join('–')+' s':rnd(dur(mix))+' s'
+  const duration=context.join&&!pending?
+    '<button data-act="meterScope" class="mini line" aria-pressed="'+!!p.joinReading+'" title="Switch between full song and join readings">'+icon('clock-3',14)+scope+icon('chevron-down',13)+'</button>':
+    '<small>'+scope+'</small>'
+  const side=pending?'Proposal · '+origin:listenA?'A · Current':'B · Preview'
   return '<section class="reviewPane'+(pending?' pending':'')+'">'+
-    '<div class="reviewHead"><div class="row"><h3>'+esc(context.title)+'</h3><span>'+total+' of '+p.edits.length+'</span></div>'+
-    '<div class="row"><small>'+esc(origin)+'</small>'+(pending?'':btn('reviewScope',loop?'play':'repeat-2',loop?'Full song':p.focus?'Loop edit':'Loop selection','mini'))+'</div></div>'+
-    '<div class="reviewList"><p class="purpose">'+esc(summary)+'</p>'+p.edits.map((x,i)=>reviewEdit(x,i,pending)).join('')+
-    (pending?chatComparison(p):'')+'</div>'+
-    '<div class="reviewMeter"><div class="row"><b>Full song</b><small>'+rnd(dur(mix))+' s · Before encoding</small>'+
-    btn('measureAB','gauge',p.measureFailed?'Retry':'','mini','Measure full song',total?'':'disabled')+'</div>'+
+    '<div class="reviewList"><div class="reviewHead"><div class="row"><b title="'+esc(origin)+'">'+icon('audio-lines',17)+esc(side)+'</b>'+
+    '<span>'+total+' of '+p.edits.length+' selected</span></div><h3>'+esc(context.title)+'</h3></div>'+
+    '<p class="purpose">'+esc(summary)+'</p>'+p.edits.map((x,i)=>reviewEdit(x,i,pending)).join('')+
+    question+(pending?chatComparison(p):'')+'</div>'+
+    '<div class="reviewMeter"><div class="row"><b>'+(p.joinReading?'Join only':'Full song')+'</b>'+
+    (pending?'':btn('reviewScope',loop?'play':'repeat-2','','mini',loop?'Play full song':p.focus?'Loop edit':'Loop selection'))+
+    btn('measureAB','refresh-cw',p.measureFailed||p.joinReading?.failed?'Retry':'','mini','Measure full song',total?'':'disabled')+duration+'</div>'+
     '<div class="readings">'+readingHTML(p)+'</div></div>'+
-    '<div class="decision">'+(pending?'':controls)+'<div class="row">'+buttons+'</div></div></section>'
+    '<div class="decision"><div class="unchanged">'+icon('shield-check',15)+'Working mix unchanged</div><div class="row">'+buttons+'</div></div></section>'
 }
 function dockHeader(page){
   const tab=(name,glyph,text)=>btn(['quick','ai'].includes(name)?name:'dockTab',glyph,text,'',text,'data-page="'+name+'" aria-pressed="'+(name===page)+'"')
-  let tabs=proposal||incoming?tab('review','git-compare-arrows','Review'):''
+  let tabs=proposal||incoming?tab('review','git-compare-arrows','Review'):tab('quick','blocks','Tools')
   if(linkEnabled)tabs+=tab('chat','message-square-text','Chat')
-  if(!proposal&&!incoming&&(!linkEnabled||page==='quick'))tabs+=tab('quick','audio-lines','Tools')
-  if(!linkEnabled&&!proposal&&!incoming)tabs+=tab('ai','sparkles','AI engineer')
+  else if(!proposal&&!incoming)tabs+=tab('ai','sparkles','AI engineer')
   if(linkEnabled||project.passes?.length)tabs+=tab('decisions','history','Decisions')
   return '<nav aria-label="Assistant" class="scene dockTabs">'+tabs+'<div class="grow"></div>'+
     btn('panel','panel-right-close','','','Hide mix assistant')+'</nav>'
@@ -267,7 +320,7 @@ function drawAside(){
     request=chatDraft
     a.innerHTML=html+codexPanel(overlap)
     a.querySelector('.dockTabs').dataset.review=String(!!(incoming||proposal))
-    restoreReader();refreshComposer()
+    refreshComposer();restoreReader()
     return
   }
   const ai=agentMode==='ai',local=token&&api.models.length,wait=!!agentAbort
@@ -333,26 +386,52 @@ function seedReview(p,a,b){
   p.generation++
   p.measuring=false;p.measureFailed=false;p.measurement={a,b}
 }
+// A local region is separate from the whole-song measurements. Changing
+// the displayed scope must never alter playback, monitoring or approval.
+function toggleMeterScope(){
+  if(!proposal||!reviewContext(proposal).join)return
+  if(proposal.joinReading)proposal.joinReading=null
+  else measureJoin(proposal)
+  drawAside()
+  $('[data-act=meterScope]')?.focus({preventScroll:true})
+}
+async function measureJoin(p){
+  const bounds=reviewContext(p).join
+  if(!bounds){p.joinReading=null;return}
+  const reading=p.joinReading={pending:true}
+  if(!reviewCount(p)||p.measuring||p.measureFailed)return
+  const firstFrame=Math.round(bounds[0]*48000),frameCount=Math.round(bounds[1]*48000)-firstFrame
+  const generation=p.generation,signature=reviewSignature(p)
+  const current=()=>proposal===p&&p.joinReading===reading&&generation===p.generation&&p.revision===mixRevision&&
+    signature===reviewSignature(p)&&(!p.requestId||linkEnabled&&p.grant===chatGrant&&Date.now()<linkExpiry)
+  try{
+    for(const [key,m] of [['a',mix],['b',p.mix]]){
+      const audio=await engine.render(copy(m),{firstFrame,frameCount})
+      if(!current())return
+      reading[key]=KFMeter.loudness(audio)
+    }
+  }catch{
+    if(current())reading.failed=true
+  }finally{
+    if(current()){reading.pending=false;updateMeter(p)}
+  }
+}
+function updateMeter(p){
+  const box=$('.reviewMeter .readings')
+  if(!box)return
+  box.innerHTML=readingHTML(p)
+  const button=$('.reviewMeter [data-act=measureAB]')
+  button.textContent=p.measureFailed||p.joinReading?.failed?'Retry':''
+  button.insertAdjacentHTML('afterbegin',icon('refresh-cw'))
+  button.disabled=!reviewCount(p)
+}
 function updateReadings(p){
   // Leave the active list, composer, open evidence and keyboard focus alone.
-  const box=$('.reviewMeter .readings')
-  if(box){
-    box.innerHTML=readingHTML(p)
-    const button=$('.reviewMeter [data-act=measureAB]')
-    button.textContent=p.measureFailed?'Retry':''
-    button.insertAdjacentHTML('afterbegin',icon('gauge'))
-    button.disabled=!reviewCount(p)
-    const match=$('#match')
-    if(match){
-      if(match===document.activeElement&&!matchAvailable(p))button.focus({preventScroll:true})
-      match.disabled=!matchAvailable(p)
-    }
-  }
+  if(p.joinReading)measureJoin(p)
+  updateMeter(p)
   if(p===proposal){
     engine.update(audible(),live())
-    const action=$('#compare :focus')?.dataset.act
     drawFoot()
-    if(action)$('#compare [data-act="'+action+'"]')?.focus({preventScroll:true})
   }
 }
 // The native host permits one offline render at once. Coalesce rapid edits

@@ -26,7 +26,7 @@ npm run android
 
 ## Kickfox Studio
 
-[Studio](studio/README.md) is a separate Windows x64 C++/JUCE editor for arranging takes, mixing stems and exporting a song for Kickfox. Build and test with `python studio/build_windows.py`. Open `builds/Kickfox-Studio/Kickfox-Studio.exe` to edit offline. The Android and web builds above are for the music player.
+[Studio](studio/README.md) is a separate Windows x64 C++/JUCE editor for arranging takes, mixing stems and exporting a song for Kickfox. Build and test with `python studio/build_windows.py`. Double-click `builds/Kickfox-Studio/Kickfox-Studio.exe` to edit or use Codex. Its local helper starts automatically. Hold Shift while launching to open the offline editor. The Android and web builds above are for the music player.
 
 ## Your music and privacy
 

@@ -64,7 +64,7 @@ target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 target_compile_definitions(transport_tests PRIVATE KICKFOX_DEVICE_TESTS=1)
 target_link_libraries(transport_tests PRIVATE desktop_audio)
 
-find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS Smoke.js)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/Smoke.js" SMOKE_JS)
 configure_file(SmokeScript.h.in SmokeScript.h @ONLY)
@@ -73,16 +73,25 @@ set_target_properties(KickfoxEffects PROPERTIES OUTPUT_NAME "Kickfox-Effects")
 target_link_libraries(KickfoxEffects PRIVATE juce::juce_audio_processors_headless juce::juce_audio_formats)
 target_compile_definitions(KickfoxEffects PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0 JUCE_USE_MP3AUDIOFORMAT=0)
-add_executable(KickfoxStudio WIN32 Main.cpp Studio.rc)
+add_executable(KickfoxStudio WIN32 Main.cpp StudioHelper.cpp WindowFrame.cpp Studio.rc)
+add_executable(frame_tests FrameTests.cpp)
+target_compile_definitions(frame_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME frame_geometry COMMAND frame_tests)
 set_target_properties(KickfoxStudio PROPERTIES OUTPUT_NAME "Kickfox-Studio")
 target_include_directories(KickfoxStudio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(KickfoxStudio PRIVATE desktop_audio shlwapi version
+target_link_libraries(KickfoxStudio PRIVATE desktop_audio shlwapi version dwmapi comctl32 gdiplus
     "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib")
 
+set(kit "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(editor "${CMAKE_CURRENT_BINARY_DIR}/editor/Kickfox-Studio.html")
+set(helper_files "${kit}/bridge.py" "${kit}/codex_chat.py" "${kit}/setup_codex.py" "${kit}/production.py" "${kit}/stems.py")
 add_custom_target(studio_ui ALL
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pack_editor.py" --output "${editor}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${editor}" "$<TARGET_FILE_DIR:KickfoxStudio>/Kickfox-Studio.html"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/pack_runtime.py" --output "$<TARGET_FILE_DIR:KickfoxStudio>/bridge-runtime"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${helper_files} "$<TARGET_FILE_DIR:KickfoxStudio>"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:KickfoxStudio>/src"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${kit}/src/tools.json" "$<TARGET_FILE_DIR:KickfoxStudio>/src/tools.json"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${webview2_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:KickfoxStudio>/WebView2-LICENSE.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${webview2_SOURCE_DIR}/NOTICE.txt" "$<TARGET_FILE_DIR:KickfoxStudio>/WebView2-NOTICE.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${juce_SOURCE_DIR}/LICENSE.md" "$<TARGET_FILE_DIR:KickfoxStudio>/JUCE-LICENSE.md"
@@ -93,18 +102,25 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bridge-test")
 add_test(NAME native_bridge COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/native_bridge.py" "$<TARGET_FILE:KickfoxStudio>")
 set_tests_properties(native_bridge PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bridge-test")
+add_test(NAME native_package COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/native_package.py" "$<TARGET_FILE:KickfoxStudio>")
 set_tests_properties(native_editor native_bridge PROPERTIES TIMEOUT 85)
+set_tests_properties(native_package PROPERTIES TIMEOUT 130)
 
 install(TARGETS KickfoxStudio KickfoxEffects RUNTIME DESTINATION . COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION . RENAME ASIO-LICENSE.txt COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt" DESTINATION . RENAME VST3-LICENSE.txt COMPONENT Studio)
 install(FILES "${editor}" DESTINATION . COMPONENT Studio)
-set(kit "${CMAKE_CURRENT_SOURCE_DIR}/..")
-install(FILES "${kit}/Start-Studio.cmd" "${kit}/Connect-Codex.cmd" "${kit}/setup_codex.py" "${kit}/check_codex.py"
-    "${kit}/bridge.py" "${kit}/codex_chat.py" "${kit}/production.py" "${kit}/stems.py"
+install(DIRECTORY "$<TARGET_FILE_DIR:KickfoxStudio>/bridge-runtime" DESTINATION . COMPONENT Studio)
+install(FILES "${kit}/check_codex.py" ${helper_files}
     "${kit}/kickfox_mcp.py" "${kit}/COMPOSE.md" "${kit}/PRODUCTION.md" "${kit}/MCP-SETUP.md"
     DESTINATION . COMPONENT Studio)
 install(FILES "${kit}/src/tools.json" DESTINATION src COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/LICENSE.md" DESTINATION . RENAME JUCE-LICENSE.md COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME WebView2-LICENSE.txt COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/NOTICE.txt" DESTINATION . RENAME WebView2-NOTICE.txt COMPONENT Studio)
+# An in-place upgrade leaves files that were installed by older builds.
+install(CODE [[
+    file(REMOVE "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/Start-Studio.cmd"
+                "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/Connect-Codex.cmd")
+]] COMPONENT Studio)

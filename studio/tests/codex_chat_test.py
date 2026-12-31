@@ -67,7 +67,7 @@ def worker(mode):
             ids["threadId"] = "elsewhere"
         if mode == "stale":
             ids["turnId"] = "previous"
-        if mode in ("mix", "changed", "alternatives") or (mode.startswith("budget") and n == 1):
+        if mode in ("mix", "changed", "alternatives", "packaged") or (mode.startswith("budget") and n == 1):
             def tool(name, ok=True, **args):
                 send(id=25, method="item/tool/call",
                      params=dict(ids, callId=name, tool=name, arguments=args))
@@ -79,6 +79,16 @@ def worker(mode):
 
             revision = "version-1"
             offer = dict(revision=revision, requestId="offer-1", edits=[{"track": "master", "gain": -2}])
+            if mode == "packaged":
+                assert tool("get_session")["revision"] == revision
+                tool("measure_mix", revision=revision)
+                tool("propose_mix", ok=False, **offer)
+                tool("measure_preview", revision=revision, edits=offer["edits"])
+                assert tool("propose_mix", **offer)["status"] == "staged"
+                send(method="item/completed", params=dict(ids, item={
+                    "id": "msg", "type": "agentMessage", "text": "Ready for review."}))
+                send(method="turn/completed", params={"threadId": "thread", "turn": {"id": tid, "status": "completed"}})
+                return
             if mode.startswith("budget"):
                 for i in range(1, chat.MAX_CALLS + 1):
                     result = tool("get_session")

@@ -2,9 +2,9 @@
 
 2026-12-30 | 6.3 Astra | Pro | Fast mode off
 
-Keep the folder together. For recording, composing, arranging, mastering and WAV export, open **Kickfox-Studio.exe**. For the complete workflow, start **Start-Studio.cmd**. The launcher adds the local helper used for Codex, VST3 effects, stem separation, optional Ollama models and MP3 export. The helper closes with the editor. Direct and helper launches have separate drafts. For first-time Codex setup use **Connect-Codex.cmd** from this same folder. Use **Ctrl S** and **Project → Open project file** to move a project with its audio.
+Keep the folder together and double-click **Kickfox-Studio.exe**. It starts the bundled local helper for Codex, VST3 effects, stem separation, optional Ollama models and MP3 export. The helper listens only on loopback and closes with the editor. Embedded chat uses your signed-in Windows Codex CLI and sends messages, settings and measurements only after you enable the song and send a request.
 
-The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. The helper also needs Python. Its only network listener is on the loopback interface. Local audio tools work offline. Optional embedded chat uses your signed-in Codex account and sends your messages, settings and measurements to the model.
+The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. Hold Shift while opening Studio for the offline editor and older offline drafts. Use **Ctrl S** and **Project → Open project file** to move a project with its audio.
 
 ## Record a take
 
@@ -23,13 +23,13 @@ Recording uses 48 kHz. Choose devices that support that rate. The transport stay
 - **Tools → Arrange sections** treats tracks as sequential clips. Choose track order, rising energy or a build followed by a quieter ending. Specify crossfade length. This moves layered stems apart, so use this on separate sections. Start times and both fades appear in the review list.
 - **Tools → Mastering** measures the full song, displays its spectrum and checks a master gain change against your loudness target and true-peak ceiling. **Preview gain** preserves all other settings, including the current Peak guard switch. Review the rendered LUFS and estimated dBTP before choosing **Keep**.
 - **Tools → Mix and master** can rebalance tracks or leave channel settings alone. Choose a loudness target and compare the measured full mix with the preview. A soft ceiling controls sample peaks. Check the actual LUFS readout and listen for lost dynamics. The meter reports sample peaks only.
-- The default assistant uses local analysis. When a supported local Ollama text model is installed and running, the launcher offers it for section order and mixing suggestions. The editor validates the returned data. No suggestions are kept automatically. Codex pairing is documented in [MCP setup](MCP-SETUP.md).
+- The default assistant uses local analysis. When a supported local Ollama text model is installed and running, Studio offers it for section order and mixing suggestions. The editor validates the returned data. No suggestions are kept automatically. Codex pairing is documented in [MCP setup](MCP-SETUP.md).
 - **Tools → VST3 effects** lists trusted x64 effects installed under the Windows Common Files VST3 folder. Studio loads only the effect you choose. Plug-ins run as your Windows account in a separate process. Install effects from sources you trust. Adjust normalized parameters, render, listen, and choose whether to keep the new audio. Undo restores the previous source. This offline stereo workflow compensates for reported latency and preserves the clip length. It excludes effect tails beyond the clip, live inserts, plug-in windows, instruments and sidechains.
 - **Tools → Separate stems** uses the local HDemucs model to estimate drums, bass, vocals and other instruments for the selected clip. Choose the parts you need. Listen to the returned stems before keeping them. The original stays muted in the session and undo reverses the operation. Instrument bleed is possible. Long jobs can be cancelled. Processing accepts clips from 0.1 seconds to 15 minutes and respects the project media budget of 192 MiB.
 
 ## Optional model setup
 
-On a new installation, open PowerShell in the folder containing **Start-Studio.cmd**. Use Python 3.11 x64. These commands create a local environment and fetch CPU dependencies and model weights. The weights are about 319 MiB. No song is sent to the model provider. Skip the environment creation step when the folder already has a compatible environment.
+On a new installation, open PowerShell in the folder containing **Kickfox-Studio.exe**. Use Python 3.11 x64. These commands create a local environment and fetch CPU dependencies and model weights. The weights are about 319 MiB. No song is sent to the model provider. Skip the environment creation step when the folder already has a compatible environment.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -40,4 +40,4 @@ $python = (Resolve-Path .venv\Scripts\python.exe).Path
 & $python -I stems.py --prepare
 ```
 
-Reopen the launcher after setup. FFmpeg on PATH enables optional MP3 export. Without the optional model, the other local editing, mastering, MIDI and recording tools remain available.
+Reopen Studio after setup. FFmpeg on PATH enables optional MP3 export. Without the optional model, the other local editing, mastering, MIDI and recording tools remain available.

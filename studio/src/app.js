@@ -14,7 +14,7 @@ function readTime(s){
 const db=n=>n>0?20*Math.log10(n):-120
 const dbText=n=>(n>0?'+':'')+n.toFixed(1)+' dB'
 const end=t=>t.start+t.out-t.in, span=t=>t.out-t.in
-const palette=['#67dfc0','#b3a0fc','#ffa574','#88b2fa','#f18eb6','#c3dd7d']
+const palette=['#5cdec0','#b29afa','#ffa36e','#70bcff','#f18eb6','#c3dd7d']
 let toastTimer
 function tip(text){const t=$('#toast'); t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
 const dialog=$('#dialog')
@@ -43,7 +43,7 @@ function desktopToken(){
 }
 const token=desktopToken()
 async function bridge(path,options={}){
-  if(!token)throw Error('Use the desktop launcher for this feature.')
+  if(!token)throw Error('Reopen Kickfox-Studio.exe with its local helper to use this feature.')
   const r=await fetch('/api/'+path,{...options,headers:{'X-Kickfox-Token':token,...options.headers}})
   if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Desktop helper is unavailable.')
   return r
@@ -153,10 +153,12 @@ function proposalStart(p,autoplay=true){
   canEdit();assistantError='';pasteContext=null
   if(incoming)throw Error('Audition or dismiss the pending Codex mix first.')
   proposal={...p,revision:mixRevision,edits:diffEdits(p.mix),measuring:false,
-    before:{range:[...range],loop,position:engine.position,playing:engine.playing,zoom,viewStart}}
+    before:{range:[...range],loop,position:engine.position,playing:engine.playing,zoom,viewStart,inspector}}
   asidePage='review'
   $('#app').classList.remove('hiddenPanel')
   if(p.focus&&p.focus[1]-p.focus[0]>.01){range=p.focus.slice();loop=true;zoom=1;viewStart=0}
+  const pair=transitionPair()
+  if(pair){focusJoin(pair);inspector='transition'}
   engine.update(audible(),live());if(p.focus)engine.seek(range[0])
   redraw();if(autoplay)play(true).catch(error)
   if(!p.measurement||!('truePeak' in p.measurement.b))measureAB()
@@ -177,6 +179,7 @@ function proposalFinish(keep){
   }else{
     chatDecision(prev,'Preview discarded')
     const before=prev.before
+    inspector=before.inspector
     range=before.range;loop=before.loop;zoom=before.zoom;viewStart=before.viewStart
     if(!before.playing)engine.pause()
     sync();engine.seek(before.position)
@@ -207,6 +210,7 @@ function install(data,files,recovered=false){
   historyBack=[];historyAhead=[];liveEdit=null;knobDrag=null;proposal=null;listenA=false;assistantError='';request='';pasteContext=null;agentMode='quick';inspector='mixer'
   range=data.range||[0,engine.duration(mix)];loop=!!data.loop;zoom=1;viewStart=0;ready=true
   normalize();engine.update(mix,live());engine.seek(live()?.[0]||0)
+  $('#desk').classList.remove('compactDesk')
   dirty=recovered;redraw();statusText(recovered?'Recovered draft':data.demo?'Demo project':'In memory');dialog.close()
 }
 function statusText(s){$('#status').textContent=s}

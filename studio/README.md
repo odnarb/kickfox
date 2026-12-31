@@ -1,20 +1,24 @@
 # Kickfox Studio
 
-2026-12-30 | 6.3 Astra | Pro | Fast mode off
-
 Studio is a Windows x64 desktop app. The C++17/JUCE engine handles playback and rendering. Its WebView2 interface requires the native host. The [Kickfox music player](../README.md) has separate Android and web builds, library storage and playlists.
 
 ## Windows desktop
 
-Open **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the adjacent editor resource and license notices with the executable. Opening the editor resource directly will only display launch instructions. The executable needs the Microsoft Edge WebView2 Runtime and the x64 Visual C++ runtime. It runs without Python, a local server or an AI connection. Choose the headphones icon to see the JUCE indicator or change output. Studio starts maximized with a standard Windows title bar and resize borders. For an assisted session, launch [Connect-Codex.cmd](Connect-Codex.cmd) after building and follow [the connection guide](MCP-SETUP.md).
+Double-click **builds/Kickfox-Studio/Kickfox-Studio.exe**. Keep the whole folder together, including `bridge-runtime`, the editor, helper files, tools and license notices. WebView2 and the x64 Visual C++ runtime are required. The EXE starts the local helper in the background using its bundled Python runtime and closes it on exit. No startup script or Python installation is needed for the editor or chat.
+
+For chat, use your signed-in Windows Codex CLI. Open a song, choose **Codex → Enable for this song**, then send a message. Access starts off. Studio starts Codex on the first message. Using a separate MCP client is optional. See [Codex setup](MCP-SETUP.md).
+
+Drag the title bar between **Mixer** and **Codex** to move the window. Double-click there to maximize or restore, or click the fox for the Windows system menu. At 1140 logical pixels or narrower, **More** (⋯) contains Save, Import and Export. It also shows the full project name. Use **F11** for immersive mode and **Exit immersive** beside the meter to return. Maximizing alone keeps the caption visible.
+
+The custom window has a 780 × 600 logical pixel minimum. The compact review target is 860 × 720. Narrower Snap slots can be unavailable at higher display scales. For the standard Windows frame, start Studio with the environment variable `KICKFOX_STOCK_FRAME=1`. High contrast at startup also selects this fallback. Keep it available while testing physical displays, Snap Layouts and assistive technology.
 
 [Production tools](PRODUCTION.md) covers multitrack capture, ASIO, offline VST3 effects, measured mastering and local stem separation. [Compose](COMPOSE.md) explains piano roll editing, drum patterns, MIDI and automation.
 
-**Moving an existing song** — Save a portable project with **Ctrl S** in the original editor, then use **Project → Open project file** in the new window. Older browser drafts, direct launches and helper launches can each have a different draft. Before retiring an old copy, export any unsaved song from it. The portable file includes the audio.
+**Existing drafts** — Double-click uses the same draft as the former helper launcher when the normal port is available. Hold **Shift** while opening the EXE or use `Kickfox-Studio.exe --offline` to recover an older offline draft. Save the song with **Ctrl S**, relaunch normally and use **Project → Open project file**. The project includes its audio. Studio leaves the two draft stores separate.
 
-To build from source, use Windows x64, Visual Studio 2019 or newer with the C++ desktop workload and a Windows SDK, Git, CMake 3.22+ and Python 3.9+. From the repository root run `python studio/build_windows.py`. The first configuration fetches pinned JUCE and Microsoft WebView2 SDK sources. The script also detects CMake under the Android SDK when it is missing from PATH. CMake accepts local source trees through `FETCHCONTENT_SOURCE_DIR_JUCE` and `FETCHCONTENT_SOURCE_DIR_WEBVIEW2`.
+To build from source, use Windows x64, Visual Studio 2019 or newer with the C++ desktop workload and a Windows SDK, Git, CMake 3.22+ and a full Windows x64 CPython 3.10+ installation. Use a current patched interpreter for releases because the build packages its runtime and standard library. From the repository root run `python studio/build_windows.py`. The first configuration fetches pinned JUCE and Microsoft WebView2 SDK sources. The script also detects CMake under the Android SDK when it is missing from PATH. CMake accepts local source trees through `FETCHCONTENT_SOURCE_DIR_JUCE` and `FETCHCONTENT_SOURCE_DIR_WEBVIEW2`.
 
-The build runs native mixer, transport and render tests plus two hidden WebView2 runs, one direct and one with the helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. Neither test opens an audio device or grants MCP access. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
+The build runs native mixer, transport, render and caption geometry tests and hidden WebView2 checks for offline editing, the legacy helper, and a relocated package with the EXE-owned helper. The helper test downloads a 35-second WAV to a temporary folder and checks the saved format, length and audio at both ends. WebView2 needs write access to the temporary folder. The package test uses a temporary test account directory and a simulated Codex process. It checks consent, staged suggestions, revocation, a missing CLI and offline fallback. No user project, grant or audio device is required. To test the current Windows shared audio output separately, run `.work\native\Release\transport_tests.exe --silent-output`. This sends one second of silence with no microphone access or system volume changes.
 
 ## Portable engine
 
@@ -47,9 +51,9 @@ The demo uses two 18-second excerpts of the Kickfox original **Foxfire** by Arc 
 2. Press **Space**. The demo loops 0:14–0:21. Listen for a sudden jump between 0:17 and 0:18.
 3. Try **Tools → Smooth the join**. Toggle A and B without restarting playback. Discard the preview to return to the rough version.
 4. Choose **AI engineer → Preview AI demo mix**. This prepared pass uses a one-second blend, subtle low and high shelf cuts, a softer entrance, a longer ending and a protected master. It is available on the original demo. Use the project menu to reopen the demo after saving your work.
-5. In **Review**, switch between **A Original** and **B Preview**. **Match loudness** turns down the louder side during monitoring. Uncheck an edit or use its pencil to enter a different value. Studio remeasures the selected changes and suspends matching while the numbers update. Use **Retry** if a render fails.
+5. With **Review** open, switch between **A Current** and **B Preview** in the transport. **Match loudness** turns down the louder side during monitoring. Uncheck an edit or use its pencil to enter a different value. Studio remeasures the selected changes and suspends matching while the numbers update. Use **Retry** if a render fails.
 6. **Keep** applies only the selected changes in one undoable pass. **Decisions** lets you undo or restore individual settings from the last 20 accepted passes. An intervening manual change to the same control takes priority. Save named versions with the history button next to A/B.
-7. **Escape** hides the assistant while preserving your preview, draft and listening position. Reopen it with the panel button or Codex in the header. **Discard** explicitly restores your previous playback state and working mix.
+7. With temporary menus and immersive mode closed, **Escape** hides the assistant while preserving your preview, draft and listening position. Reopen it with the panel button or Codex in the header. **Discard** explicitly restores your previous playback state and working mix.
 
 ## Bring your own audio
 
@@ -68,7 +72,9 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Unsnap a drag | Hold Shift |
 | Undo / redo | Ctrl Z / Ctrl Shift Z |
 | Save portable project | Ctrl S |
-| Cancel a drag, close a dialog or hide the assistant | Escape |
+| Toggle immersive mode with the integrated caption | F11 |
+| Windows system menu | Alt Space |
+| Close a menu or dialog, cancel a drag, leave immersive mode or hide the assistant | Escape |
 
 The latest draft uses the local WebView2 profile when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ between profiles, application paths and ports. Check that your download completed before replacing a draft.
 
@@ -78,7 +84,7 @@ The latest draft uses the local WebView2 profile when available. Save a **.kickf
 | --- | --- |
 | Quick tools | A rules-based pass examines source RMS, peak, frequency balance, overlap and track labels. It can balance layers, blend adjacent sections, adjust dynamics, pan and room, and set master headroom. |
 | AI engineer · copy and paste | Write a request and press the copy button. Review the generated instructions and paste them into Codex or ChatGPT. Paste the JSON response back into Studio and choose **Preview AI edits**. |
-| Chat · Codex | Open **Connect-Codex.cmd** once for setup. In Studio, enable the song, type a request and press **Send**. During review, **Send** asks about the current proposal. The reply may explain or measure it. Finish that review before requesting a replacement. |
+| Chat · Codex | Choose **Codex → Enable for this song**, type a request and press **Send**. During review, **Send** asks about the current proposal. The reply may explain or measure it. Finish that review before requesting a replacement. |
 | External Codex · MCP | Use **Chat → … → Copy prompt** for a separate local CLI client. The seven Studio tools can inspect the session, measure the mix or a proposed change, analyze sections, isolate or compare tracks, and stage edits. |
 | AI engineer · local model | Start the optional desktop helper with an installed local Ollama text model. Choose the model and submit your request. No model is bundled or downloaded. |
 
@@ -92,14 +98,14 @@ Enable Codex for the song, select a range and choose **Inspect selected range** 
 
 The chat keeps up to 30 recent turns in memory for the open connection. Disconnecting clears them from Studio. They are excluded from project saves. See [measurement semantics and limits](MCP-SETUP.md#read-a-section).
 
-## Optional Windows launcher
+## Local services
 
-Run **Start-Studio.cmd** with Python 3.9 or later for the optional local services, including offline VST3 processing and MP3 encoding. The Codex adapter needs Python 3.10 or later. Local stem separation has [its own setup](PRODUCTION.md#optional-model-setup). It starts the same Windows executable with an optional helper. The helper exits with build instructions if the desktop installation is incomplete.
+The EXE starts an isolated copy of the helper on `127.0.0.1:47637` or a free port if another window is open. Each window has a private connection. A fallback port has separate drafts. Studio passes the session URL over a pipe and stops the helper and its children when you exit. If the helper cannot start, Studio opens the offline editor.
 
-With a configured Windows virtual environment, the helper uses `pythonw.exe` in the background. If the launcher falls back to a terminal, leave it open. The helper serves the editor to the native window on loopback at port 47637 or a free fallback port. The executable receives its temporary URL through a private pipe. Closing Studio stops the helper.
+The optional [local stem model](PRODUCTION.md#optional-model-setup) uses a separate environment for its machine learning dependencies. A local build under `builds/Kickfox-Studio` can use the source checkout's existing model.
 
 - For direct local AI, start Ollama with an installed compatible local text model on 127.0.0.1 port 11434 before opening the helper. Refresh Studio after saving if no model appears.
-- For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export needs neither the launcher nor FFmpeg.
+- For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export works offline without FFmpeg.
 - The mix assistant sends measurements and control values. Stem separation passes audio to a local model only when you choose that tool. FFmpeg receives WAV bytes locally when you request MP3.
 
 ## Check the master
@@ -133,7 +139,7 @@ These are the original Windows results for Studio 0.5 before integration with th
 
 ## Source and checks
 
-**Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and both desktop launch paths. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
+**Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and EXE startup with and without the helper. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
 
 **Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 
@@ -147,6 +153,10 @@ studio\.venv\Scripts\python.exe studio\verify.py
 The portable tests use an isolated WebView2 test double that acknowledges native messages and returns a calibration signal. They exercise selection, editing, session persistence, handoff, encoders, permission checks, the official MCP SDK and rejection of launches outside the desktop host. The test double is excluded from the editor package. Real playback, render fidelity and Windows driver behavior require the native checks. The optional `--player` switch checks the player import path with the test WAV after `npm run preview:build`.
 
 The portable suite also checks composition, MIDI, pattern persistence, recording controls, section order, metering, mastering, chat and preview parity. It drives the app-server protocol against a simulated subprocess and the editor with a scripted assistant. Real Windows account access and model quality require a live test. Pairing uses a temporary directory. No tool registration or model download is part of the default tests. Run `studio/tests/codex_client.py` with the same Python environment and the Windows Codex CLI for an optional app-server test. `studio/tests/production_test.py --stems` requires a configured local model. The optional `--fixture` argument accepts a compiled test VST3 bundle.
+
+**Installed Codex check** — With a signed-in CLI, run `builds/Kickfox-Studio/bridge-runtime/python.exe -I -B -S studio/tests/codex_startup.py --kit builds/Kickfox-Studio --minimal-path` from the checkout. This checks local sign-in and isolated tool startup without sending a message or opening a song.
+
+**Windows frame checks** — After building, run `python studio/tests/window_frame.py` from the repository root in a graphical Windows session with the test dependencies installed. This opens a temporary native window and captures its caption and editor under `.work/frameless/window`. The test uses the actual JUCE playback callback without a device, an isolated draft store and scripted replies. Check the restored and maximized images alongside 860 × 720 Review, Chat, overflow and the immersive view. Window messages and geometry tests cannot establish real drag and Snap behavior, cross-monitor scaling, Narrator output or audible continuity.
 
 **UI review gallery** — With the test requirements and Chromium installed, run `python studio/tests/ui_gallery.py --output .work/ui-v2-gallery` from the root. The script captures 47 full-resolution PNGs and a JSON manifest. It covers import, four-channel mixing, recording, instruments, effects, mastering, connection, review at seven sizes, questions during audition, independent undo, export and recovery from an interrupted reply. The manifest includes the five scripted turns from the full approval.
 

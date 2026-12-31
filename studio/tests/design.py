@@ -60,7 +60,7 @@ def shell(page):
     if page.locator('#aside').is_visible():
         assert page.evaluate("""() => {
             const panel=document.querySelector('#aside').getBoundingClientRect();
-            return panel.width >= 339 && document.querySelector('#desk').getBoundingClientRect().right <= panel.left+1;
+            return panel.width >= (innerWidth<=955 ? 320 : 344) && document.querySelector('#desk').getBoundingClientRect().right <= panel.left+1;
         }"""), 'Assistant covered the workspace'
     for selector in ('#project', 'header [data-act=export]', '#play', '#counter',
                      '#compare [data-act=a]', '#compare [data-act=b]'):
@@ -115,7 +115,11 @@ def handles(page):
         expect(page.locator('#editContext')).to_be_visible()
         page.mouse.up()
         assert page.evaluate('mix.tracks[0]')[key] != initial['tracks'][0][key]
-        target(page.locator('header [data-act=undo]')).click()
+        undo = page.locator('header [data-act=undo]')
+        if not undo.is_visible():
+            target(page.locator('#more')).click()
+            undo = page.locator('#moreMenu [data-command=undo]')
+        target(undo).click()
         assert page.evaluate('mix') == initial
 
 
@@ -197,10 +201,65 @@ def desktop(page):
     arrange(page)
 
 
+def preview_join(page):
+    """Only the B proposal's active fades can be tuned. Panning never seeks."""
+    loc = page.locator
+    js = page.evaluate
+    view = js('[zoom, viewStart]')
+    js("""() => {
+        const pass = KFGuide.parse(JSON.stringify({edits:[
+            {track:'T1',fadeOut:1}, {track:'T2',fadeIn:1}, {track:'master',gain:-1.5}
+        ]}), mix, selection)
+        proposalStart({...pass,source:'Prepared demo',title:'Foxfire crossfade',focus:[14,21]}, false)
+    }""")
+    settle(page)
+    assert js('[viewStart, geometry().visible]') == [13, 9]
+    handle = loc('[data-tune][data-handle=fadeOut]')
+    handle.click()
+    expect(loc('#f-adjust')).to_be_visible()
+    page.keyboard.press('Escape')
+    box = handle.bounding_box()
+    x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
+    revision = js('mixRevision')
+    original = js('mix')
+    staged = js('proposal.mix')
+    page.mouse.move(x, y)
+    page.mouse.down()
+    assert js('drag?.k') == 'fadeOut'
+    page.mouse.move(x + .4 * loc('.ruler').bounding_box()['width']/9, y)
+    page.mouse.up()
+    fade = js('proposal.mix.tracks[0].fadeOut')
+    assert abs(fade - .6) < .05, fade
+    staged['tracks'][0]['fadeOut'] = fade
+    assert js('proposal.mix') == staged and js('mix') == original
+    assert js('mixRevision') == revision
+    target(loc('#compare [data-act=a]')).click()
+    expect(loc('[data-tune]')).to_have_count(0)
+    assert js('audible()') == original
+    target(loc('#compare [data-act=b]')).click()
+    expect(handle).to_be_visible()
+    assert js('audible()') == staged
+
+    state = '[engine.position, loop, range, proposal.mix, mix, mixRevision]'
+    before = js(state)
+    rail = target(loc('#scrub'))
+    box = rail.bounding_box()
+    rail.click(position={'x': box['width']/4, 'y': box['height']/2})
+    start = js('viewStart')
+    assert 0 < start < 13
+    rail.press('ArrowRight')
+    assert abs(js('viewStart') - start - 1) < .01
+    assert js(state) == before
+    target(loc('#aside [data-act=reject]')).click()
+    assert js('mix') == original and js('mixRevision') == revision
+    assert js('[zoom, viewStart]') == view
+
+
 def review(page):
     loc = page.locator
     js = page.evaluate
     initial = js('mix')
+    view = js('[zoom, viewStart]')
     # The review actions must stay reachable even if the list itself scrolls.
     target(loc('#aside [data-act=ai]')).click()
     expect(loc('#aside [data-act=ai]')).to_be_focused()
@@ -234,6 +293,7 @@ def review(page):
     page.wait_for_function('!proposal && !engine.playing')
     expect(export).to_be_enabled()
     assert js('mix') == initial
+    assert js('[zoom, viewStart]') == view
 
 
 def mixer(page):
@@ -270,6 +330,18 @@ def mixer(page):
         target(loc(f'.rack [data-param={k}]'))
     if page.viewport_size['width'] == 1280:
         before = js('mix')
+        # Use the real rendered gain node. One complete drag is one undo step.
+        x, y = loc('#curve').evaluate("""c => {
+            const box=c.getBoundingClientRect(), mid=c.anchors.find(a=>a.key==='mid')
+            return [box.x+mid.x,box.y+mid.y]
+        }""")
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y-18, steps=3)
+        page.mouse.up()
+        assert js('mix.tracks[2].mid') > before['tracks'][2]['mid']
+        target(loc('header [data-act=undo]')).click()
+        assert js('mix') == before
         target(loc('.plotLabel')).click()
         expect(loc('.plotLabel')).to_have_attribute('aria-pressed', 'true')
         assert js('mix') == before
@@ -376,6 +448,8 @@ def check(browser, width, height, scale):
         if height == 720 or scale > 1:
             handles(page)
         review(page)
+        if width in (860, 1440):
+            preview_join(page)
         mixer(page)
         if height == 720:
             large_session(page)

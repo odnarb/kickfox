@@ -6,7 +6,22 @@ import os
 import sys
 import wave
 
-HOME = Path(__file__).resolve().parent / ".venv" / "models"
+def stem_environment():
+    # A development build can reuse the optional model already installed in
+    # the same checkout. A standalone kit only looks beside its own EXE.
+    root = Path(__file__).resolve().parent
+    local = root / ".venv"
+    if root.name == "Kickfox-Studio" and root.parent.name == "builds" and not (local / "models").is_dir():
+        repo = root.parent.parent
+        source = repo / "studio"
+        if ((repo / ".git").exists() and (source / "build_windows.py").is_file()
+                and (source / ".venv/models").is_dir()):
+            return source / ".venv"
+    return local
+
+
+ENV = stem_environment()
+HOME = ENV / "models"
 CHECKPOINT = HOME / "hub" / "torchaudio" / "models" / "hdemucs_high_trained.pt"
 PARTS = ("drums", "bass", "other", "vocals")
 

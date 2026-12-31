@@ -28,6 +28,7 @@ function saveSoon(){
   saveTimer=setTimeout(async()=>{
     try{await draft('put',serial(false));if(saveGen===job)statusText('Draft saved')}
     catch{if(saveGen===job)statusText('Draft unavailable · save a file')}
+    finally{if(saveGen===job)saveTimer=null}
   },450)
 }
 function cleanName(s){return String(s||'Untitled').trim().replace(/[\\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\s+[-–—]\s+/g,' – ').replace(/[ .]+$/g,'').slice(0,100)||'Untitled'}
@@ -74,11 +75,11 @@ async function openSnapshot(o){
 function projectMenu(){
   modal('Project','<div class="songSummary">'+icon('audio-lines',20)+'<b>'+esc(project.name)+'</b><span>'+mix.tracks.length+' tracks · '+fmt(dur(mix))+'</span></div>'+
   '<form id="projectForm"><div class="two">'+field('Song title','title',project.name)+field('Artist','artist',project.artist)+'</div><div class="actions">'+btn('rename','check','Update credits','line')+'</div></form>'+
-  '<div class="menu sessionMenu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('produce','blocks','Production tools')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Drafts stay in this Studio profile. Save a project file before changing devices or switching launchers.</p>')
+  '<div class="menu sessionMenu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('produce','blocks','Production tools')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Save a project file to move your song. For an older offline draft, hold Shift while opening Studio.</p>')
 }
 async function replaceSession(fn){
   if(dirty&&!confirm('Replace this working draft? Save a project file first to keep it.'))return
-  await fn();clearTimeout(saveTimer);saveGen++
+  await fn();clearTimeout(saveTimer);saveTimer=null;saveGen++
   try{await draft('delete')}catch{}
 }
 function field(title,key,val,number=false,attrs=''){
@@ -208,7 +209,7 @@ function exportDialog(){
   const v=project.exports.length+1
   modal('Check export','<div class="exportLayout">'+exportScope()+'<section class="exportSettings"><h3>Output file</h3><div class="two">'+field('Title','title',project.name+' (v'+v+')')+field('Artist','artist',project.artist||'Unknown artist')+'</div>'+
   '<label>Format<select id="format"><option value="wav">WAV · stereo, 48 kHz, 24-bit · '+(secs*288000/1048576).toFixed(1)+' MB</option><option value="mp3" '+(mp3?'':'disabled')+'>MP3 · tagged, 256 kbps · '+(secs*32000/1048576).toFixed(1)+' MB</option></select></label>'+
-  (!mp3?'<p>'+(secs>900?'MP3 is limited to 15 minutes.':'MP3 needs the desktop launcher with FFmpeg installed. Kickfox can also import WAV.')+'</p>':'')+
+  (!mp3?'<p>'+(secs>900?'MP3 is limited to 15 minutes.':'MP3 needs the Studio helper and FFmpeg. Kickfox can also import WAV.')+'</p>':'')+
   '<p id="filename"></p></section></div><div class="actions">'+btn('close','','Cancel','line')+btn('render','download','Render and download','primary')+'</div>')
   const show=()=>$('#filename').textContent='Downloads · '+outputName()
   dialog.oninput=show;show()
@@ -261,12 +262,7 @@ dialog.addEventListener('close',()=>{stopFile();dialog.oninput=null;importBatch=
 
 // Retain readings only for the exact working snapshot that was measured.
 const acceptedReadings=new WeakMap()
-function mixReadings(){
-  const reading=acceptedReadings.get(mix)
-  if(!Number.isFinite(reading?.lufs))return ''
-  const peak=Number.isFinite(reading.truePeak)?' · '+reading.truePeak.toFixed(2)+' dBTP est.':''
-  return '<br>Full song · '+reading.lufs.toFixed(2)+' LUFS'+peak
-}
+
 // Revisit one accepted decision without rolling back later edits to other controls.
 function rememberPass(p){
   const changes=p.edits.filter(x=>x.on&&x.before!==x.after).map(x=>({
@@ -294,26 +290,32 @@ function changeLabel(c){
 }
 function activeCount(pass){return pass.changes.filter(c=>targetOf(c,mix)?.[c.key]===c.after).length}
 function decisionPanel(){
-  const p=selectedPass
-  if(!p)return '<div class="asideMain"><h3>Mix decisions</h3><p>Keep a change to review or undo it here.</p></div>'
+  const p=selectedPass,reviewing=!!(proposal||incoming)
+  const back=btn('returnReview','arrow-left','Back to review','line')
+  if(!p)return '<div class="asideMain decisions"><h3>Mix decisions</h3><p>'+(reviewing?
+    'Review is open. Your working mix is unchanged.</p>'+back:'Keep a change to review or undo it here.</p>')+'</div>'
   const choices=project.passes.map((pass,i)=>'<option value="'+i+'" '+(pass===p?'selected':'')+'>'+esc(pass.name)+' · '+(i?i+' earlier':'Latest')+'</option>').join('')
   const receipt=chatTurns.find(t=>t.pass===p)
-  const row=(name,detail,action='')=>'<div class="passRow"><div><b>'+esc(name)+'</b><small>'+esc(detail)+'</small></div>'+action+'</div>'
-  const rows=p.changes.map((c,j)=>{
-    const current=targetOf(c,mix)?.[c.key],applied=current===c.after,available=applied||current===c.before
-    const label=changeLabel(c),verb=applied?'Undo':'Restore'
-    const state=available?(applied?'Applied':'Undone'):current===undefined?'Unavailable':'Manual edit protected'
-    return row(label,state+' · '+pretty(c.key,c.before)+' → '+pretty(c.key,c.after),
-      btn('toggleOne',applied?'undo-2':'redo-2',verb,'line',verb+' '+label,'data-index="'+j+'" '+(available&&!frozen()&&!incoming?'':'disabled')))
-  }).join('')
-  return '<div class="asideMain decisions"><h3>Mix decisions</h3><p>'+esc(project.name)+' · Undo one setting without rolling back the rest.</p>'+
+  const row=(c,j)=>{
+    const skipped=j===null,current=targetOf(c,mix)?.[c.key],applied=current===c.after,available=applied||current===c.before
+    const label=changeLabel(c)
+    const state=skipped?'Skipped':available?(applied?'Applied':'Undone'):current===undefined?'Unavailable':'Manual edit protected'
+    const detail=state+(current===undefined?'':' · Now '+reviewValue(c.key,current))
+    const verb=skipped?'':(applied?'Undo to ':'Restore ')+reviewValue(c.key,applied?c.before:c.after)
+    const action=skipped?'':btn('toggleOne','',verb,'line',verb+' · '+label,'data-index="'+j+'" '+(available&&!frozen()&&!incoming?'':'disabled'))
+    return '<div class="passRow"><div><b>'+esc(label)+'</b><small>'+esc(detail)+'</small></div>'+action+'</div>'
+  }
+  const reading=acceptedReadings.get(mix)
+  const level=(val,unit)=>Number.isFinite(val)?val.toFixed(2).replace('-','−')+' '+unit:'—'
+  const facts=[['Full song',level(reading?.lufs,'LUFS')],['Estimated true peak',level(reading?.truePeak,'dBTP')],['Master gain',dbText(mix.master)]]
+  return '<div class="asideMain decisions"><h3>Mix decisions</h3>'+
     '<label '+(project.passes.length===1?'hidden':'')+'>Mix pass<select id="passPick">'+choices+'</select></label>'+
-    '<div class="passCount">'+p.changes.length+' kept / '+activeCount(p)+' active</div>'+rows+
-    (receipt?.skipped||[]).map(label=>row(label,'Skipped · Unchanged')).join('')+
-    '<h4>Working mix</h4><p>'+fmt(dur(mix))+' · '+mix.tracks.length+' tracks · Master '+dbText(mix.master)+mixReadings()+'</p>'+
-    (receipt?btn('viewTurn','message-square-text','View conversation','line','View this conversation','data-turn-id="'+esc(receipt.id)+'"'):'')+
-    '<p>Studio keeps up to 20 accepted passes. Later manual edits take priority. Disconnect clears chat.</p></div>'+
-    '<div class="decision">'+btn('export','download','Check export','primary full','Check export',frozen()||!mix.tracks.length?'disabled':'')+'</div>'
+    '<div class="passCount">'+esc(p.name)+' · '+p.changes.length+' kept / '+activeCount(p)+' active</div>'+p.changes.map(row).join('')+
+    (receipt?.skipped||[]).map(c=>row(c,null)).join('')+
+    '<h4>Working mix</h4><dl class="passLevels">'+facts.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>'+
+    '<p>Undo affects one control. A later manual adjustment is protected.</p>'+
+    (receipt?btn('viewTurn','message-square-text','View conversation','line','View this conversation','data-turn-id="'+esc(receipt.id)+'"'):'')+'</div>'+
+    '<div class="decision">'+(reviewing?back:btn('export','download','Check export','primary full','Check export',frozen()||!mix.tracks.length?'disabled':''))+'</div>'
 }
 function revisit(i=0){
   const pass=project.passes?.[i]

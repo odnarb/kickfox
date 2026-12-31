@@ -1,64 +1,70 @@
-/* The assistant is a dock, independent of the timeline and transport. */
-#aside .scene.dockTabs{display:flex;align-items:center;gap:6px;position:relative;flex:none;height:var(--toolbar,52px);padding:0 12px;background:var(--panel,#171b20);border-bottom:1px solid var(--outline)}
+/* Container sizes use the editor dock, independent of native caption insets. */
+#aside{container:dock / size;--dockPad:clamp(13px,1.5vw,22px);background:#1d2025}
+#aside .scene.dockTabs{display:flex;align-items:center;gap:14px;position:relative;flex:none;height:var(--toolbar,49px);padding:0 14px 0 var(--dockPad);background:#1c2025;border-bottom:1px solid var(--outline)}
 #aside .dockTabs:before{content:none}
-#aside .dockTabs button{position:static;flex:none;border-radius:0;height:100%;padding:0 6px;gap:6px;border:0;background:none;color:var(--secondary);font-size:13px}
+#aside .dockTabs button{position:static;flex:none;border-radius:0;height:100%;padding:0 3px;gap:7px;border:0;background:none;color:var(--secondary);font-size:13px}
 #aside .dockTabs button:hover{background:#ffffff08}
 #aside .dockTabs [aria-pressed=true]{color:var(--ink);box-shadow:inset 0 -2px var(--fire);font-weight:650}
+#aside .dockTabs [aria-pressed=true] svg{color:var(--fire)}
 #aside .dockTabs button:focus-visible{outline-offset:-4px}
 #aside .dockTabs [data-act=panel]{color:var(--muted);padding:0 3px;min-width:25px}
-.chatHead{display:flex;align-items:center;gap:7px;flex:none;padding:12px 16px 5px}
-.chatHead b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chatHead .online{font-size:12px;gap:7px;height:31px;padding:0 9px}
-.chatHead .online i{width:7px;height:7px;border-radius:50%;background:var(--aqua)}
-#chatMenu{position:relative}
-#chatMenu summary{display:grid;place-items:center;cursor:pointer;width:28px;height:30px;list-style:none}
+.chatHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;padding:13px var(--dockPad)}
+.chatHead>div{min-width:0}
+.chatHead b{display:flex;align-items:center;gap:6px}
+.chatHead small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px;font-size:13px}
+.chatHead b i{width:7px;height:7px;border-radius:50%;background:var(--aqua)}
+#chatMenu{position:relative;flex:none}
+#chatMenu summary{display:flex;align-items:center;gap:8px;cursor:pointer;padding:0 8px;height:29px;list-style:none;color:var(--secondary);border:1px solid #424c56;border-radius:5px;font-size:12px}
+#chatMenu summary:hover{background:var(--hi)}
 #chatMenu>div{position:absolute;top:33px;right:0;z-index:12;display:grid;min-width:196px;padding:6px;background:var(--shade);border:1px solid var(--outline);border-radius:6px;box-shadow:0 10px 30px #0006}
 #chatMenu button{justify-content:start}
 #codexStatus{padding:7px;font-size:12px}
-@media(max-width:1180px){
- #aside .dockTabs{padding-inline:7px;gap:1px}
- #aside .dockTabs button{gap:4px;padding:0 5px}
- #aside .dockTabs:has(button:nth-of-type(4)) [data-page] svg{display:none}
- .chatHead{padding:8px 12px}
-}
-.chatLog{flex:1;min-height:0;overflow:auto;padding:4px 17px 12px;overscroll-behavior:contain}
+#aside .reviewLink{margin-inline:var(--dockPad);height:39px;background:#1c3433;color:#96ead8;border:1px solid #32504f;padding:0 12px;font-size:13px;border-radius:5px}
+#aside .reviewLink:hover{background:#254443}
+.reviewLink span{flex:1;text-align:left}
+.chatLog{flex:1;min-height:0;overflow:auto;padding:0 var(--dockPad) 12px;overscroll-behavior:contain}
 .chatLog h3{margin-top:13px;font-size:16px}
 .chatLog p{font-size:13px;line-height:1.5}
 .chatLog .suggest{margin-bottom:1px}
-.chatTurn{margin:14px 0 18px;font:14px/1.48 'Segoe UI',sans-serif;overflow-wrap:anywhere;user-select:text}
-.author,.agentName,.chatState{display:flex;align-items:center;gap:6px;font-weight:650;font-size:13px;line-height:1.6;margin-bottom:4px}
-.yourMessage{white-space:pre-wrap;color:var(--secondary);margin-bottom:14px}
-.agentName,.chatState{color:var(--aqua)}
+.chatTurn{margin:15px 0 6px;font:14px/1.48 var(--face);overflow-wrap:anywhere;user-select:text}
+.agentName,.chatState{display:flex;align-items:center;gap:6px;font-weight:650;font-size:13px;line-height:1.6;margin-bottom:6px}
+.yourMessage{width:fit-content;max-width:92%;margin:0 0 14px auto;padding:10px 14px;background:#303948;border-radius:11px 11px 3px 11px;white-space:pre-wrap}
+.agentName{color:#93e4d1}
 .chatDecision{display:grid;gap:5px;background:#162a27;border-left:3px solid var(--aqua);padding:10px 13px;margin-top:10px;color:var(--secondary)}
 .chatDecision b,.chatDecision button{color:var(--aqua);font-size:13px}
 .chatDecision button{padding:0;justify-self:start;height:26px;flex-direction:row-reverse}
-.agentMessage{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--secondary);user-select:text;line-height:1.55}
+.agentMessage{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--secondary);user-select:text;line-height:1.5}
 .agentMessage:empty{display:none}
 .chatState{font-weight:400;color:var(--muted)}
-.chatState i{width:7px;height:7px;background:var(--aqua);border-radius:50%;box-shadow:0 0 8px #66dfd088}
+.chatState i{width:7px;height:7px;background:var(--aqua);border-radius:50%}
 .chatLog .chatError{color:#ffb694;margin:6px 0 0}
-.chatComposer{position:relative;padding:10px 16px 12px;border-top:1px solid var(--outline)}
-.chatComposer textarea{display:block;width:100%;border-radius:6px;border:1px solid #53606e;padding:10px;resize:none;line-height:1.4;background:#101418}
-.chatComposer .row{margin-top:8px}
-.chatComposer small{padding:0;text-align:left;color:var(--muted);font-size:12px}
-.chatComposer .line{height:33px;gap:7px}
-.chatComposer .reviewLink{font-weight:600;color:var(--aqua);gap:6px;padding:0 3px}
-.chatComposer .reviewLink svg{width:15px}
-.chatComposer .row{gap:4px}
-@media(max-width:1080px){.chatComposer .reviewLink{font-size:12px}.chatComposer .line{padding-inline:10px}}
-.chatComposer [data-act=latest]{position:absolute;bottom:calc(100% + 8px);right:16px;background:var(--shade);box-shadow:0 4px 12px #0005}
-.chatComposer textarea:not(:placeholder-shown)+.row [data-act=send]{background:var(--fire);color:#19140f}
-.chatCompare{display:grid;grid-template-columns:1fr auto auto;gap:5px 10px;padding:11px 12px;border-radius:9px;background:#15233d;font:12px/1.4 var(--mono);margin:15px 0}
-.chatCompare span{font:12px 'Segoe UI',sans-serif;color:var(--muted)}
-.chatCompare :nth-child(3n),.chatCompare :nth-child(3n+2){text-align:right}
-.chatCompare :nth-child(3n){color:var(--aqua)}
+.chatComposer{position:relative;padding:12px var(--dockPad) 15px;border-top:1px solid var(--outline)}
+.chatPolicy{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.messageBox{margin-top:8px;padding:10px;background:#111418;border:1px solid #546173;border-radius:8px}
+.messageBox:focus-within{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+.messageBox textarea{display:block;width:100%;height:40px;min-height:0;margin-bottom:5px;border:0;padding:0;resize:none;line-height:1.4;background:transparent}
+.messageBox textarea:focus-visible{outline:none}
+.chatComposer small{text-align:left;padding:0;color:var(--muted);font-size:12px}
+.messageBox button{height:31px}
+.messageBox [data-act=send]{padding:0;width:31px}
+.chatComposer [data-act=latest]{position:absolute;bottom:calc(100% + 8px);right:16px;background:var(--shade);box-shadow:0 4px 12px #0005;height:33px}
+.chatCompare{font:12px/1.4 var(--mono)}
 #offerReply{margin:12px 0;font-size:13.5px}
 .chatConnect{margin:12px 0 6px}
 .kfMastering{margin-top:8px}
-@media(max-height:800px){
- .chatComposer textarea{height:52px}
- .chatComposer{padding:8px 13px}
- .chatHead{padding:6px 12px}
+@container dock (max-width:368px){
+ #aside .scene.dockTabs{padding-inline:12px;gap:9px}
+ #aside .dockTabs [data-page] svg{display:none}
+ .chatTurn{font-size:13px}
+ .reviewLink span{font-size:12px}
+ #aside .reviewLink{padding-inline:9px}
+}
+@container dock (max-height:665px){
+ .chatHead{padding-block:9px}
+ .chatComposer{padding-block:9px}
+ .messageBox{padding:7px}
+ .messageBox textarea{height:36px}
+ #aside .reviewLink{height:34px}
 }
 .chatEvidence{margin:10px 0;padding:0 11px;border:1px solid var(--outline);border-radius:9px;background:#1c2127;font:12px/1.5 'Segoe UI',sans-serif}
 .chatEvidence summary{padding:8px 0;color:var(--aqua);cursor:pointer;font-weight:600}
@@ -68,13 +74,28 @@
 .chatEvidence dl{display:grid;grid-template-columns:1fr auto;gap:2px 6px;margin:6px 0 0}
 .chatEvidence dt{color:var(--muted)}
 .chatEvidence dd{margin:0;text-align:right;font-family:var(--mono)}
-.passCount{color:var(--muted);font:12px var(--mono);letter-spacing:.06em;text-transform:uppercase;margin:18px 0 8px}
-.passRow{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--outline);gap:12px;padding:14px 0;overflow-wrap:anywhere}
-.passRow small{display:block;margin-top:5px;color:var(--muted)}
-.passRow button{flex:none;height:33px;padding:0 9px}
-#aside .decisions h3{font-size:21px;letter-spacing:-.03em}
-#aside .decisions h4{color:var(--ink);font-size:15px;letter-spacing:0;text-transform:none;border-top:1px solid var(--outline);padding-top:18px;margin-top:4px}
-#aside .decisions p{overflow-wrap:anywhere}
+.passCount{color:var(--secondary);font-size:14px;margin:9px 0 18px;overflow-wrap:anywhere}
+.passRow{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--outline);gap:10px;padding:16px 0;overflow-wrap:anywhere}
+.passRow small{display:block;margin-top:4px;color:var(--muted)}
+.passRow button{flex:none;height:34px;padding:0 9px;font-size:12px}
+#aside .decisions{padding-inline:var(--dockPad)}
+#aside .decisions h3{font:700 20px Manrope,var(--face);letter-spacing:-.03em}
+#aside .decisions h4{color:var(--ink);font:700 16px Manrope,var(--face);letter-spacing:-.02em;text-transform:none;border-top:1px solid var(--outline);padding-top:20px;margin-top:4px}
+#aside .decisions p{color:var(--secondary);overflow-wrap:anywhere}
+.passLevels{margin-block:6px 10px;font-size:13px}
+.passLevels div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--outline)}
+.passLevels dt{color:var(--muted)}
+.passLevels dd{margin:0;font-variant-numeric:tabular-nums}
+@container dock (max-height:680px){
+ .passRow{padding-block:9px;font-size:13px}
+ .passCount{margin:7px 0 9px;font-size:13px}
+ #aside .decisions h4{padding-top:10px}
+ .passLevels div{padding-block:5px}
+}
+@media(forced-colors:active){
+ .messageBox:focus-within{outline:2px solid Highlight}
+ #aside .dockTabs [aria-pressed=true]{border-bottom:2px solid Highlight}
+}
 .connection .songName{font-weight:600;color:var(--ink);max-width:100%;overflow-wrap:anywhere}
 .connection .linkTitle h3{margin:0;color:var(--aqua)}
 .connection .linkTitle{padding-bottom:12px;border-bottom:1px solid var(--outline)}

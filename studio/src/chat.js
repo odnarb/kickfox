@@ -37,34 +37,37 @@ function chatEvidence(t){
 function chatLine(t){
   const state=t.status==='running'?'<div class="chatState" role="status">'+
     '<i></i><span>'+esc(t.activity||'Thinking…')+'</span></div>':''
-  return '<article class="chatTurn" data-turn="'+esc(t.id)+'"><b class="author">You</b><div class="yourMessage">'+esc(t.prompt)+'</div>'+
-    '<div class="agentName">'+icon('audio-lines',15)+' Codex</div>'+
+  return '<article class="chatTurn" data-turn="'+esc(t.id)+'"><div class="yourMessage" aria-label="You">'+esc(t.prompt)+'</div>'+
+    '<div class="agentName">'+icon('bot-message-square',15)+' Codex</div>'+
     '<div class="agentMessage">'+esc(t.text)+'</div>'+state+chatEvidence(t)+
     (t.error?'<p class="chatError" role="alert">'+esc(t.error)+'</p>':'')+
     chatReceipt(t)+'</article>'
 }
+function sendButton(disabled=''){
+  return btn('send','send','','primary','Send to Codex',disabled)
+}
 function codexPanel(overlap){
   const disabled=mix.tracks.length?'':'disabled'
-  const starters='<h3>What should we work on?</h3><p>Ask for a mix or a second opinion. You decide which edits to keep.</p>'+
+  const starters='<div class="starters"><h3>What should we work on?</h3><p>Ask for a mix or a second opinion. You decide which edits to keep.</p>'+
     '<div class="suggestions">'+btn('fillMeasure','activity','Check levels & headroom','suggest','',disabled)+
     (range&&range[1]-range[0]>=.1?btn('fillRegion','audio-lines',range[1]-range[0]>60?'Inspect first 60 s of range':'Inspect selected range','suggest','',disabled):'')+
     (overlap?btn('fillJoin','blend','Draft a crossfade','suggest'):'')+
-    btn('fillSession','sliders-horizontal','Draft a full mix request','suggest','',disabled)+'</div>'
-  const actions=chatPending?btn('stopChat','square','Stop','line','Stop reply and reset Codex context'):
-    btn('send','send','Send','line','Send to Codex',disabled)
-  const menu='<details id="chatMenu"><summary aria-label="More chat options">'+icon('ellipsis')+'</summary><div>'+
-    '<small id="codexStatus">'+esc(linkStatus())+'</small>'+btn('copyCodex','clipboard-copy','Copy prompt','','Copy prompt for Codex CLI',disabled)+
-    btn('quick','sliders-horizontal','Quick tools','','',proposal||incoming?'disabled':'')+
-    btn('connect','plug-zap','Connection settings')+'</div></details>'
-  return '<div class="chatHead"><b>'+esc(project.name)+' · Session chat</b><div class="grow"></div>'+
-    '<button data-act="connect" class="line online" aria-label="Codex connection"><i></i>Connected</button>'+menu+'</div>'+
+    btn('fillSession','sliders-horizontal','Draft a full mix request','suggest','',disabled)+'</div></div>'+
+    '<p class="askHint" hidden>Ask why a change was suggested or how it affects the mix. Return to Review to choose what to keep.</p>'
+  const actions=chatPending?btn('stopChat','square','Stop','line','Stop reply and reset Codex context'):sendButton(disabled)
+  const menu='<details id="chatMenu"><summary aria-label="Codex access and chat options">Access'+icon('chevron-down',14)+'</summary><div>'+
+    '<small id="codexStatus">'+esc(linkStatus())+'</small>'+btn('connect','plug-zap','Connection settings')+
+    btn('copyCodex','clipboard-copy','Copy prompt','','Copy prompt for Codex CLI',disabled)+
+    btn('quick','sliders-horizontal','Quick tools','','',proposal||incoming?'disabled':'')+'</div></details>'
+  return '<div class="chatHead"><div><b>'+icon('bot-message-square',16)+'Codex <i aria-label="Connected"></i></b>'+
+    '<small title="'+esc(project.name)+'">'+esc(project.name)+' · Session chat</small></div>'+menu+'</div>'+
+    '<button data-act="returnReview" class="reviewLink" hidden>'+icon('git-compare-arrows',15)+'<span></span>Back to review'+icon('arrow-right',14)+'</button>'+
     '<div class="chatLog" role="log" aria-label="Song conversation" tabindex="0">'+
     (chatTurns.length?chatTurns.map(chatLine).join(''):starters)+'</div>'+
     '<div class="promptBox chatComposer">'+btn('latest','arrow-down','Latest','line','Jump to latest message','hidden')+
-    '<textarea aria-label="Mix instructions" rows="2" id="request" maxlength="1500" placeholder="Ask about this mix…" '+disabled+'>'+esc(chatDraft)+'</textarea>'+
-    '<div class="row"><small>Disconnect clears chat</small>'+
-    btn('returnReview','git-compare-arrows','Review pending changes','reviewLink','Review pending changes','hidden')+
-    '<div class="grow"></div>'+actions+'</div></div>'
+    '<div class="chatPolicy">'+icon('shield-check',14)+'<span></span></div>'+
+    '<div class="messageBox"><textarea aria-label="Mix instructions" rows="2" id="request" maxlength="1500" placeholder="Ask about this mix…" '+disabled+'>'+esc(chatDraft)+'</textarea>'+
+    '<div class="row"><small>Enter to send</small><div class="grow"></div>'+actions+'</div></div></div>'
 }
 function chatScroll(){
   const log=$('.chatLog')
@@ -73,6 +76,12 @@ function chatScroll(){
   if(jump)jump.hidden=true
 }
 function atLatest(log){return log.scrollHeight-log.clientHeight-log.scrollTop<=8}
+// Retain the tail on a compact or immersive resize only if the reader was
+// following it. An older message or expanded measurement stays anchored.
+new ResizeObserver(()=>{
+  const log=$('.chatLog')
+  if(log?.clientHeight&&$('[data-act=latest]')?.hidden)chatScroll()
+}).observe($('#aside'))
 function rememberReader(){
   const log=$('.chatLog')
   if(!log||!chatGrant||log.dataset.grant!==chatGrant)return
@@ -103,16 +112,20 @@ function restoreReader(){
   else log.onscroll()
 }
 function refreshComposer(){
-  const tools=$('#chatMenu [data-act="quick"]')
-  if(tools)tools.disabled=!!(proposal||incoming)
-  const send=$('.chatComposer [data-act="send"]')
-  if(send)send.disabled=!mix.tracks.length
   const composer=$('.chatComposer')
   if(!composer)return
-  const reviewing=!!(proposal||incoming)
-  composer.querySelector('[data-act=returnReview]').hidden=!reviewing
-  composer.querySelector('small').hidden=reviewing
-  composer.querySelector('textarea').placeholder=reviewing?'Ask about these changes…':'Ask about this mix…'
+  const p=proposal||incoming,back=$('.reviewLink')
+  $('#chatMenu [data-act="quick"]').disabled=!!p
+  const send=composer.querySelector('[data-act="send"]')
+  if(send)send.disabled=!mix.tracks.length
+  back.hidden=!p
+  if(p)back.querySelector('span').textContent=(proposal?'Preview':'Proposal')+' · '+reviewCount(p)+' of '+p.edits.length
+  if($('.chatLog .starters')){
+    $('.chatLog .starters').hidden=!!p
+    $('.chatLog .askHint').hidden=!p
+  }
+  composer.querySelector('.chatPolicy span').textContent=p?'Questions only during review':'Disconnect clears chat'
+  composer.querySelector('textarea').placeholder=p?'Ask about these changes…':'Ask about this mix…'
 }
 function refreshReceipts(log){
   for(const node of log.querySelectorAll('.chatDecision')){
@@ -161,7 +174,7 @@ function chatUpdate(reply){
     if(log){
       updateChatRow(t)
       const stop=$('[data-act="stopChat"]')
-      if(stop)stop.outerHTML=btn('send','send','Send','line','Send to Codex')
+      if(stop)stop.outerHTML=sendButton()
       refreshComposer()
       if(follow)chatScroll()
     }
@@ -251,11 +264,12 @@ function chatDecision(p,label,pass){
     // References and skipped rows are connection-local. Only the accepted
     // parameters live on the project object serialized by sessions.js.
     turn.pass=pass
-    turn.skipped=p.edits.filter(x=>!x.on||x.before===x.after).map(x=>
-      (x.i<0?'Master':mix.tracks[x.i].name)+' · '+(x.key==='master'?'Gain':names[x.key]))
+    turn.skipped=p.edits.filter(x=>!x.on||x.before===x.after).map(x=>({
+      track:x.i<0?null:mix.tracks[x.i].id,key:x.key
+    }))
     const both=pass.changes.length===2&&['fadeIn','fadeOut'].every(k=>pass.changes.some(c=>c.key===k))
     const summary=both?'Both fades':pass.changes.map(changeLabel).join(', ')
-    turn.summary=summary+(turn.skipped.includes('Master · Gain')?' · Master unchanged':'')
+    turn.summary=summary+(turn.skipped.some(c=>c.key==='master')?' · Master unchanged':'')
     turn.decision='Kept '+pass.changes.length+' of '+p.edits.length+' changes'
   }else turn.decision=label
   updateChatRow(turn)

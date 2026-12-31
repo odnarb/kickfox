@@ -1,4 +1,4 @@
-"""Optional local MCP, model and MP3 helper for the Windows editor."""
+"""Local Codex, production and MP3 services owned by the Windows editor."""
 
 import base64
 import contextlib
@@ -182,7 +182,8 @@ def encode(wav, query, client):
             "-f", "mp3", "pipe:1"]
     try:
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL) as process:
+                              stderr=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
             with watch_disconnect(client, process.kill):
                 try:
                     audio, _ = process.communicate(memoryview(wav)[44:], timeout=180)
@@ -629,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(404, "Unknown route.")
         tokens = self.headers.get_all("X-Kickfox-Token", [])
         if len(tokens) != 1 or not secrets.compare_digest(tokens[0].encode(), self.server.token.encode()):
-            raise Problem(403, "Open the window provided by the current Studio launcher.")
+            raise Problem(403, "Save your work and reopen Kickfox Studio.")
         # Use a distinct JSON polling path. A bare /mcp can be treated as a stream.
         if self.command == "POST" and self.path == "/api/mcp/session":
             data = json.loads(self.body("application/json", 256 * 1024))
@@ -710,6 +711,26 @@ class StudioServer(ThreadingHTTPServer):
         super().server_close()
 
 
+def serve_editor():
+    """Report readiness to the owning EXE. EOF means the editor closed."""
+    try:
+        server = StudioServer()
+    except OSError:
+        server = StudioServer(port=0)
+    with server:
+        # Never expose the browser credential in a terminal or command line.
+        if sys.stdin.isatty() or sys.stdout.isatty():
+            raise SystemExit("Open Kickfox-Studio.exe instead.")
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .1}, daemon=True)
+        worker.start()
+        try:
+            print("http://" + server.local_host + "/#" + server.token, flush=True)
+            sys.stdin.buffer.read(1)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def native_window(server, executable, *, test=False):
     """Pass the private URL through a pipe and close the relay with its window."""
     args = [str(executable), "--bridge"]
@@ -754,7 +775,9 @@ def windowed_main():
 
 
 if __name__ == "__main__":
-    if sys.platform == "win32" and sys.argv[1:] == ["--windowed"]:
+    if sys.argv[1:] == ["--serve"]:
+        serve_editor()
+    elif sys.platform == "win32" and sys.argv[1:] == ["--windowed"]:
         windowed_main()
     else:
         main()

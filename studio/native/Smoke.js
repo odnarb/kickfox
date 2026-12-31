@@ -133,9 +133,9 @@
             click('#aside [data-edit="2"]')
             await reviewQueue
             click('#match')
-            click('#inspect [data-tab=clip]')
+            click('#inspect [data-tab=transition]')
             seek(16.6)
-            zoomTo(3.5, 16.6)
+            focusJoin();redraw()
             await until(() => $('#toast').hidden, 'Review confirmation did not clear')
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         }

@@ -73,7 +73,7 @@ def _launch(cwd):
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, ValueError):
-        raise _ChatError("Cannot start Codex. Check your Windows CLI and run Connect-Codex.cmd.") from None
+        raise _ChatError("Cannot start Codex. Install or update the Windows Codex CLI and sign in. Local editing still works.") from None
 
 
 def _tool_specs():

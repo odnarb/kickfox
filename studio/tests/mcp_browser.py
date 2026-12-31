@@ -165,8 +165,23 @@ async def exercise(page, server, sdk):
     assert await state("mix") == original and await state("audible().master") == -3
     await expect(el('#match')).to_be_enabled()
     await el('#match').check()
-    await action('a', '#aside').click()
+    await expect(action('a', '#aside')).to_have_count(0)
+    await expect(action('b', '#aside')).to_have_count(0)
+    await action('a', '#compare').click()
     assert await state('matchingActive() && listenA && Math.abs(audible().monitor + 3)<.01')
+    await expect(el('.reviewHead')).to_contain_text('A · Current')
+    # Regional readings use this exact overlap and never become the monitor reference.
+    await state("window.lastWindow=null")
+    await action('meterScope').click()
+    await expect(el('.reviewMeter')).to_contain_text('Join only')
+    await expect(el('.reviewMeter')).to_contain_text('RMS')
+    await wait_for('!!proposal.joinReading?.b')
+    assert await state("window.lastWindow") == dict(firstFrame=17*48000, frameCount=48000)
+    assert await state("Math.abs(proposal.joinReading.a.rms-proposal.joinReading.b.rms-3)<.01")
+    assert await state("matchingActive() && listenA && Math.abs(audible().monitor + 3)<.01")
+    await action('meterScope').click()
+    await expect(el('.reviewMeter')).to_contain_text('Full song')
+    await expect(el('.reviewMeter .chatCompare b')).to_have_count(6)
 
     # Change the subset and come back to the same values before the first
     # render returns. Only the last generation can reinstate monitor matching.
@@ -184,6 +199,8 @@ async def exercise(page, server, sdk):
     await expect(el('.reviewMeter .readState')).to_contain_text('Updating')
     await expect(el('.reviewMeter .chatCompare b').last).to_have_text('—')
     await expect(el('#aside [data-act=keep]')).to_have_text('Keep 2 changes')
+    await expect(el('.adjustRow.skipped')).to_contain_text('Excluded · stays at 0.0 dB')
+    await expect(el('.reviewHead')).to_contain_text('2 of 3 selected')
     await gain.check()
     await gain.uncheck()
     await state('releases.shift()()')
@@ -214,13 +231,12 @@ async def exercise(page, server, sdk):
     await action('measureAB').click()
     await wait_for('matchingActive()')
     assert await state('listenA && Math.abs(audible().monitor + 3)<.01')
-    await action('b', '#aside').click()
+    await action('b', '#compare').click()
     assert await state('!listenA && audible().monitor===0')
     for i in range(3):
         await el(f'[data-edit="{i}"]').uncheck()
     assert await state('listenA && !reviewCount() && !proposal.measurement && !matchingActive()')
     await expect(action('keep', '#aside')).to_be_disabled()
-    await expect(action('b', '#aside')).to_be_disabled()
     await expect(action('b', '#compare')).to_be_disabled()
     await state('proposalFinish(true)')
     assert await state('!!proposal && !historyBack.length && !project.passes?.length')

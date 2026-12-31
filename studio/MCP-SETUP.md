@@ -2,29 +2,23 @@
 
 2026-12-30 | 6.3 Astra | Pro | Fast mode off
 
-Write to Codex in Studio's **AI engineer** panel. The first message starts a temporary conversation using your local Codex sign-in. Codex can inspect the current mix, measure candidate changes and offer a preview. You control playback, approval and export.
+## Start Studio
 
-## Windows setup
+Double-click **Kickfox-Studio.exe**. The Windows build includes the Python runtime for chat and starts the local helper automatically. Use a signed-in Windows Codex CLI with isolated dynamic tools. Studio checks for this support before sending a prompt. If you already have a working connection, keep your existing registration.
 
-Use the same Windows account for Studio and a local Windows Codex CLI. Use Python 3.10 or newer and a signed-in CLI with isolated dynamic tools (the protocol used by Codex 0.180.0). A remote session or separate WSL home cannot read this pairing.
+Studio asks for permission separately for each song. Starting the application grants no access. The first message opens an isolated, temporary conversation. The EXE closes its helper on exit. Keep the entire application folder together.
 
-The steps below use the source checkout. If you already have the packaged Windows folder, skip the build, run **Connect-Codex.cmd** beside the executable and use paths relative to that folder. Pick one location for the launcher and its `.venv`. The registration stores absolute paths.
+## Optional external MCP client
 
-1. Save any current draft as a portable `.kickfox` project and close Studio. From the repository root, run `python studio/build_windows.py`. This builds and tests the Windows app before staging its files together.
-2. Open **studio\Connect-Codex.cmd**. On the first run, review the proposed changes and enter **y** to proceed. The helper creates or reuses `studio\.venv`, installs `mcp==1.29.0` there if needed and registers `kickfox-studio` with your user’s Codex CLI. It checks the registration and stops if a conflicting entry exists. Registration alone grants no song access.
-3. After setup, double-click **Start-Studio.cmd** to open the desktop editor. The helper runs in the background when the environment includes `pythonw.exe`. The executable alone still opens the offline editor. To see helper diagnostics instead, set `KICKFOX_CONSOLE=1` before launching.
+Only separate clients need the external `kickfox-studio` MCP registration. Embedded chat works without this setup. To register a new client, use the same Windows account, Python 3.10+ and a local signed-in Codex CLI. A separate WSL home or remote machine cannot read the local pairing.
 
-If you already connected successfully, keep your existing registration. Rebuild, then use **Start-Studio.cmd** in the same directory as before. The embedded conversation uses the Studio tool definitions directly. The optional external MCP adapter remains available to separate local clients.
-
-In Git Bash, run the build and launcher from the checkout root. Chaining the commands stops the launch if the build fails.
-
-```bash
-python studio/build_windows.py && cmd.exe //d //c 'studio\Connect-Codex.cmd'
-```
+1. Use the packaged Windows folder, or build from the checkout with `python studio/build_windows.py`.
+2. Open a terminal in the folder containing `setup_codex.py` (the packaged folder or `studio` in the checkout). Run `python -I -B setup_codex.py`. It asks before installing `mcp==1.29.0` in its own `.venv` or changing your CLI registration. Registration uses absolute paths, so keep that location stable.
+3. For daily use open **Kickfox-Studio.exe**. Enable access only for the song you want the external client to see.
 
 ## Chat in Studio
 
-Open or import a song first. Choose **Connect Codex → Enable for this song**, then type in **Chat**. Choose **Send** or press Enter. Shift+Enter inserts a line break. Each message uses your Codex account and applicable usage limits. There is no separate API key field.
+Open or import a song first. Choose **Codex → Enable for this song**, then type in **Chat**. Choose **Send** or press Enter. Shift+Enter inserts a line break. Each message uses your Codex account and applicable usage limits. There is no separate API key field.
 
 - **Check levels & headroom** fills a measurement request. Press **Send** to get an analysis.
 - For a change, describe your goal and what to preserve. For example, “Try a warmer tone without making the song any louder. Measure it and explain the tradeoff.”
@@ -81,9 +75,9 @@ The bridge listens on `127.0.0.1`. Enabling creates a temporary grant in `%USERP
 
 Pairing ends on disconnect, project replacement, refresh, normal bridge shutdown, one hour of elapsed time or 90 seconds without an editor poll. A suspended session can lose access. Bring Studio forward and enable it again. After a 40-second timeout, check the panel before retrying. Send one command at a time.
 
-**Codex works in Git Bash but the launcher cannot find it.** Run `where.exe codex` in Git Bash and compare the results with the CLI path printed by **Connect-Codex.cmd**. The launcher checks PATH first, then Windows npm and standalone install folders, then NVM's versioned Node folders. When no Node version is active, it prefers the newest numbered NVM version with a Windows Codex launcher. It leaves your Windows PATH unchanged.
+**If Studio cannot find Codex**, check your local Windows CLI sign-in. Studio checks PATH, npm, standalone and NVM installation folders. It leaves the Windows PATH unchanged. If Studio opened in **Offline mode**, save your song, verify the application folder includes `bridge-runtime`, and reopen the EXE without holding Shift.
 
-If the tools are missing, run `codex mcp get kickfox-studio`. Check the absolute Python and server paths. If you moved the checkout and the entry points to the old copy, remove that registration with `codex mcp remove kickfox-studio`, then rerun **Connect-Codex.cmd**. Leave unrelated configurations alone. If Studio shows **Desktop kit required**, save the song and relaunch through the helper.
+**For external clients only**, run `codex mcp get kickfox-studio` to check the Python and server paths. If a moved checkout left a stale registration, remove that entry with `codex mcp remove kickfox-studio` and rerun `python -I -B setup_codex.py` from the correct folder.
 
 ## Read-only connection check
 

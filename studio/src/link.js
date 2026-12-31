@@ -139,10 +139,11 @@ function initLink(){
   window.addEventListener('pagehide',()=>{if(linkEnabled||linkBusy){disconnectLocal();linkRequest('disable',{},true).catch(()=>{})}})
 }
 function connectionDialog(){
-  const state=linkEnabled?(linkSeen?'Codex active':'Codex enabled'):token?'Allow this session':'Desktop kit required'
+  const state=linkEnabled?(linkSeen?'Codex active':'Codex enabled'):token?'Allow this session':'Offline mode'
   const info=linkEnabled?'Access ends at '+new Date(linkExpiry).toLocaleTimeString()+' or when this project closes.':
     token?'An MCP client running as your computer user can request the current song for up to an hour.':
-    'Save your project, close Studio and run Connect-Codex.cmd in the studio folder. Reopen the project and enable this song.'
+    window.kickfoxHelperUnavailable?'Studio could not start its local helper. Save the project and reopen Kickfox-Studio.exe with the complete application folder.':
+    'Save your project and reopen Kickfox-Studio.exe without holding Shift to use Codex.'
   const options=linkEnabled?btn('disableLink','unplug','Disconnect','line'):token?btn('enableLink','plug-zap','Enable for this song','primary'):btn('close','check','Got it','primary')
   modal('Connect Codex','<div class="connection"><div class="linkTitle">'+icon(linkEnabled?'plug-zap':'plug',22)+'<h3>'+state+'</h3></div>'+
     '<p><span class="songName">'+esc(project.name)+'</span> · '+esc(info)+'</p>'+

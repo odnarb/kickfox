@@ -10,12 +10,12 @@ import struct
 import subprocess
 import tempfile
 
-from stems import CHECKPOINT, PARTS
+from stems import CHECKPOINT, ENV as STEM_ENV, PARTS
 
 ROOT = Path(__file__).resolve().parent
 BIN = ROOT if (ROOT / "Kickfox-Studio.exe").is_file() else ROOT.parent / "builds" / "Kickfox-Studio"
 EFFECT_HOST = BIN / "Kickfox-Effects.exe"
-PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
+PYTHON = STEM_ENV / "Scripts" / "python.exe"
 BANK = Path(os.environ.get("CommonProgramFiles", "C:/Program Files/Common Files")) / "VST3"
 
 

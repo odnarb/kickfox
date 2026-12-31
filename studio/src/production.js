@@ -30,7 +30,7 @@ function openProduction(){
       if(action==='finish')return masterDialog()
       if(action==='sequence')return sequenceDialog()
       if(span(t)<.1||span(t)>900)throw Error('Choose a clip between 0.1 seconds and 15 minutes.')
-      if(!token)return toolNotice('Desktop helper required','Save your project, then open Start-Studio.cmd. The local helper runs effects and stem separation on this computer.')
+      if(!token)return toolNotice('Offline mode','Save your project and reopen Kickfox-Studio.exe with its full application folder to use effects and stem separation.')
       await processing('Checking local tools',async job=>{
         const info=await (await bridge('production',{signal:job.signal})).json()
         if(job.live())action==='parts'?stemDialog(info):effectsDialog(info)
@@ -168,7 +168,7 @@ async function audioJob(job,kind,options,source){
 }
 function stemDialog(info){
   const track=channel()
-  if(!info.stems)return toolNotice('Separate stems','The local Demucs model is missing. Follow the stem setup in PRODUCTION.md, then reopen the launcher.')
+  if(!info.stems)return toolNotice('Separate stems','The local Demucs model is missing. Follow the stem setup in PRODUCTION.md, then reopen Studio.')
   const choices=[['drums','Drums'],['bass','Bass'],['vocals','Vocals'],['other','Other instruments']]
   modal('Separate stems',clipScope(track)+'<p>Choose parts to extract locally with Demucs. Each estimate may contain bleed.</p><div class="stemOptions">'+
     choices.map(([v,n])=>'<label class="pair"><input type="checkbox" name="stem" value="'+v+'" checked>'+n+'</label>').join('')+

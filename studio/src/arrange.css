@@ -1,0 +1,97 @@
+/* The overview and ruler share the same horizontal audio origin. */
+#desk{--songRail:59px;--lanePad:18px;--ruler:54px;--cap:29px}
+#songRail{display:grid;grid-template-columns:var(--head) minmax(0,1fr);order:0;align-items:stretch;gap:0;background:var(--shade);border-bottom:1px solid var(--outline)}
+.overviewLabel,.tracksize{display:flex;align-items:center;justify-content:space-between;padding-inline:var(--lanePad);border-right:1px solid var(--outline);font-size:12.5px;color:var(--muted)}
+.overviewLabel span{font:12px var(--mono);white-space:nowrap}
+#songRail .overview{overflow:hidden;max-width:none;height:auto;background:var(--bg);margin-right:var(--gutter,0px)}
+#songRail .overview:focus-within{outline:none}
+#songRail .overview:has(:focus-visible){outline:2px solid var(--focus);outline-offset:-2px}
+#sweep{inset:12px 0;height:calc(100% - 24px)}
+#viewFrame{position:absolute;inset-block:6px;border:1px solid #bccce2;background:#c4e3ff0b;box-shadow:0 0 0 200vw #0c1017a6;border-radius:3px}
+#viewFrame:before,#viewFrame:after{content:'';position:absolute;inset-block:22%;width:3px;background:#bac6d9}
+#viewFrame:before{left:0}#viewFrame:after{right:0}
+#overviewPlay{top:6px;bottom:6px;width:1px}
+#viewFrame:not([hidden])~#scrub{cursor:ew-resize;touch-action:none}
+.tracksize b{font-weight:400;color:var(--secondary)}
+.tracksize button{margin-right:-7px}
+.ticks span{bottom:0;transform:none;padding:0 0 7px 6px;color:var(--muted);border-left:1px solid #637085}
+.ticks .joinTick{color:#ffb98b}
+#loopShade{display:none;top:5px;height:20px}
+#loopShade.enabled{display:flex;align-items:center;justify-content:center;gap:7px;background:#203b3a;color:#91ead7;border:0;border-top:2px solid var(--aqua);border-radius:0;box-shadow:none;font:12px var(--mono)}
+#loopShade.enabled:before,#loopShade.enabled:after{content:'';position:absolute;top:0;width:4px;height:10px;background:var(--aqua)}
+#loopShade.enabled:before{left:0}#loopShade.enabled:after{right:0}
+#playhead{top:calc(var(--ruler) - 1px)}
+#playhead:before{top:-7px;height:11px}
+.seam{background:#ff95430a;border-color:#f8a26766}
+.bed>i{background:#2b323e}.bed>i.minor{background:#1c222b}
+.lane{min-height:112px;container-type:size}
+.laneTitle{padding-inline:var(--lanePad);gap:14px;background:#1a1e23}
+.laneTitle .name{font-size:16px;font-weight:700;letter-spacing:-.025em;line-height:1.25;height:28px}
+.laneTitle .switches{gap:6px;flex-wrap:nowrap}
+.laneTitle .switches small{width:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--secondary);margin-left:3px}
+.switches button{font-weight:700;color:var(--secondary);background:#212934;border-color:#3c4755;width:30px}
+.switches button:disabled{opacity:.78}
+.switches button[data-act=mute][aria-pressed=true]{background:#ff9f91;color:var(--bg)}
+.switches button[data-act=solo][aria-pressed=true]{background:#f9ce7b;color:var(--bg)}
+.trackTime{color:var(--muted);white-space:nowrap;font:12px var(--mono);margin-bottom:-8px}
+.trackmeter{height:4px;border-radius:0;background:#343d49;mask:repeating-linear-gradient(90deg,black 0 4px,transparent 4px 5px)}
+.clip{inset-block:16px;border-radius:4px;background:color-mix(in srgb,var(--tone) 8%,var(--bg))}
+.clip.selected{background:color-mix(in srgb,var(--tone) 8%,var(--bg))}
+.clipCap{height:var(--cap);padding-inline:11px;color:var(--ink);gap:6px}
+.clipCap small{color:var(--tone)}
+.clip canvas{inset:var(--cap) 0 0;height:calc(100% - var(--cap))}
+.fade{top:calc(var(--cap) - 9px)}
+.fade:after,.fadePin{background:#fff4df;border:none}
+.fadePin{position:absolute;top:var(--cap);width:8px;height:8px;transform:translateX(-50%);border-radius:50%}
+.trim{top:calc(var(--cap) + 15px)}
+@container (max-height:176px){
+ .laneTitle{gap:8px}
+ .trackTime{margin-bottom:-3px}
+ .clip{inset-block:11px}
+}
+@container (max-height:135px){
+ .laneTitle{gap:4px}
+ .trackTime{display:none}
+ .clip{--cap:22px;inset-block:7px}
+}
+@container (max-width:195px){.clipCap{padding-inline:6px}.clipCap small{display:none}}
+@container (max-width:90px){.clipCap svg{display:none}}
+@media(max-height:880px){
+ #desk{--songRail:50px;--ruler:50px}
+ #sweep{inset-block:10px;height:calc(100% - 20px)}
+}
+@media(max-height:810px){
+ #desk{--songRail:46px;--ruler:48px}
+ #sweep{inset-block:9px;height:calc(100% - 18px)}
+ .ticks span{padding-bottom:4px}
+}
+@media(max-height:753px){#desk{--songRail:44px;--cap:24px}}
+@media(max-height:696px){#desk{--songRail:38px;--ruler:44px}.lane{min-height:94px}}
+/* With the Windows title bar above the WebView the height excludes the caption. */
+@media(min-height:825px) and (max-height:880px){
+ body.hasCaption:not(.immersive) #desk{--songRail:59px;--ruler:54px}
+ body.hasCaption:not(.immersive) #sweep{inset-block:12px;height:calc(100% - 24px)}
+}
+@media(min-height:754px) and (max-height:810px){
+ body.hasCaption:not(.immersive) #desk{--songRail:50px;--ruler:50px}
+}
+@media(min-height:647px) and (max-height:696px){
+ body.hasCaption:not(.immersive) #desk{--songRail:44px;--ruler:48px}
+}
+@media(max-width:1290px){#desk{--lanePad:13px}}
+@media(max-width:1220px){
+ #desk{--lanePad:10px}
+ .laneTitle .switches{gap:4px}
+ .laneTitle .switches button{width:27px}
+ .laneTitle .switches small span,.overviewLabel span,.tracksize small{display:none}
+ .laneTitle .switches small{margin-left:1px}
+ .trackTime{font-size:11px}
+}
+@media(max-width:1040px){
+ .laneTitle .name{font-size:15px}
+ .ticks span{font-size:11px;padding-left:2px}
+}
+@media(forced-colors:active){
+ .seam,.clip,.clip.selected,#viewFrame,#loopShade.enabled{border-color:CanvasText}
+ .fadePin,.fade:after,#overviewPlay,.trackmeter i{background:Highlight}
+}

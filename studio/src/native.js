@@ -27,6 +27,7 @@
       this.session=null
       view.addEventListener('message',e=>{
         const m=e.data
+        if(typeof m==='string')return // Native window actions are separate from audio replies.
         if(m.op==='fault'){
           this.session=null
           this.report(Error(m.error))

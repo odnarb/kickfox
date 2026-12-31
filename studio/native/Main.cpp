@@ -1,8 +1,11 @@
 #include "EngineBridge.h"
+#include "WindowFrame.h"
+#include "StudioHelper.h"
 #include "SmokeScript.h"
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <regex>
+#include <utility>
 #include <string>
 
 namespace {
@@ -40,7 +43,8 @@ String entryPoint(bool paired) {
 
 class Window {
 public:
-    Window(bool testing, String entry) : smoke(testing), url(std::move(entry)), engine(smoke) {}
+    Window(bool testing, String entry, bool probe, bool unavailable)
+        : smoke(testing), windowTest(probe), helperUnavailable(unavailable), url(std::move(entry)), engine(smoke) {}
     ~Window() {
         engine.reset();
         if (controller) controller->Close();
@@ -61,17 +65,35 @@ public:
         require(RegisterClassW(&wc) != 0, "Could not create the Studio window.");
         const bool compact = smoke && url.startsWith("http:");
         RECT bounds {0, 0, compact ? 1280L : 1440L, compact ? 720L : 900L};
-        AdjustWindowRectEx(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0);
-        window = CreateWindowW(wc.lpszClassName, L"Kickfox Studio", WS_OVERLAPPEDWINDOW,
+        HIGHCONTRASTW hc {sizeof(hc)};
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0);
+        custom = !(hc.dwFlags&HCF_HIGHCONTRASTON) && juce::SystemStats::getEnvironmentVariable("KICKFOX_STOCK_FRAME","")!="1";
+        if (!custom) AdjustWindowRectEx(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0);
+        window = CreateWindowW(wc.lpszClassName, L"Kickfox Studio", WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
             nullptr, nullptr, instance, this);
         require(window != nullptr, "Cannot create the Studio window.");
+        if (custom) {
+            frame.enterEditor=[this](bool reverse) {
+                if (controller) controller->MoveFocus(reverse ? COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS : COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT);
+            };
+            frame.attach(window,[this](const char* command){
+                layout();
+                if (controller && frame.hasCaptionFocus() && strcmp(command,"entered") && strcmp(command,"exited"))
+                    controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                if (web) web->PostWebMessageAsString(String(command).toWideCharPointer());
+            });
+        }
         if (!smoke) ShowWindow(window, SW_SHOWMAXIMIZED);
-        PWSTR folder = nullptr;
-        require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder)),
-                "Windows local application data is unavailable.");
-        auto profile = File(takeString(folder)).getChildFile("Kickfox/Studio/WebView2");
-        if (smoke) profile = File::getSpecialLocation(File::tempDirectory).getChildFile("Kickfox-test-" + juce::Uuid().toString());
+        File profile;
+        if (smoke) {
+            profile = File::getSpecialLocation(File::tempDirectory).getChildFile("Kickfox-test-" + juce::Uuid().toString());
+        } else {
+            PWSTR folder = nullptr;
+            require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder)),
+                    "Windows local application data is unavailable.");
+            profile = File(takeString(folder)).getChildFile("Kickfox/Studio/WebView2");
+        }
         require(profile.createDirectory().wasOk(), "Cannot create Studio's local browser profile.");
         SetTimer(window, 1, 33, nullptr);
         if (smoke) SetTimer(window, 2, 60000, nullptr);
@@ -102,6 +124,8 @@ public:
 
 private:
     bool smoke;
+    bool windowTest;
+    bool helperUnavailable;
     String url;
     kf::EngineBridge engine;
     HWND window = nullptr;
@@ -110,6 +134,11 @@ private:
     ComPtr<ICoreWebView2> web;
     ComPtr<ICoreWebView2DownloadOperation> testDownload;
     bool awaitingDownload = false;
+    caption::Frame frame;
+    static constexpr UINT closeChecked=WM_APP+94;
+    bool custom=false, closePending=false;
+    int closeState=-1;
+    std::vector<ComPtr<ICoreWebView2DownloadOperation>> saving;
 
     HRESULT fail(String reason, HRESULT status = S_OK) {
         if (FAILED(status)) reason += " (" + String::toHexString((int)status) + ")";
@@ -120,17 +149,60 @@ private:
     }
 
     void layout() {
-        if (!controller) return;
+        if (custom) frame.layout();
+        if (!controller || IsIconic(window)) return;
         RECT rect {};
         GetClientRect(window, &rect);
-        controller->put_Bounds(rect);
+        controller->put_Bounds(custom?frame.bounds().child:rect);
+    }
+
+    void requestClose() {
+        if (!web) {PostQuitMessage(0);return;}
+        if (closePending) return;
+        closePending=true;
+        const auto checked=Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+            [this](HRESULT hr,LPCWSTR answer)->HRESULT {
+                const String reply=SUCCEEDED(hr)&&answer?String(answer):String();
+                closeState=reply=="2"?2:reply=="0"?0:1;
+                // Leave the WebView2 event handler before entering a modal message loop.
+                PostMessage(window,closeChecked,0,0);
+                return S_OK;
+            });
+        if (FAILED(web->ExecuteScript(L"window.kickfoxCloseState?.()",checked.Get()))) checked->Invoke(E_FAIL,nullptr);
+    }
+
+    void finishClose() {
+        if (!closePending||closeState<0) return;
+        int choice=std::exchange(closeState,-1);
+        for (auto& op:saving) {
+            COREWEBVIEW2_DOWNLOAD_STATE state {};
+            if (SUCCEEDED(op->get_State(&state))&&state==COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS)
+                choice=2;
+        }
+        if (choice==2) {
+            MessageBoxW(window,L"Finish saving, exporting or recording before closing Studio.",L"Kickfox Studio",MB_OK);
+        } else if (choice==0 || MessageBoxW(window,L"Close Studio? Unsaved work and unaccepted previews will be lost. No proposed changes will be applied.",
+                L"Kickfox Studio",MB_OKCANCEL|MB_DEFBUTTON2|MB_ICONWARNING)==IDOK) {
+            PostQuitMessage(0);
+        }
+        closePending=false;
     }
 
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_NCCREATE)
             SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)reinterpret_cast<CREATESTRUCT*>(l)->lpCreateParams);
         auto* self = reinterpret_cast<Window*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+        if (self && self->custom) {
+            auto handled=self->frame.message(msg,w,l);
+            if (handled) return *handled;
+        }
         if (self) switch (msg) {
+            case WM_MOVE:
+                if (self->controller) self->controller->NotifyParentWindowPositionChanged();
+                break;
+            case WM_DPICHANGED:
+                if (self->custom) { self->layout();return 0; }
+                break;
             case WM_SIZE: self->layout(); return 0;
             case WM_SETFOCUS:
                 if (self->controller) self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -142,7 +214,8 @@ private:
                 if (self->awaitingDownload && self->testDownload) self->checkDownload();
                 return 0;
             case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {780, 600}; return 0;
-            case WM_CLOSE: PostQuitMessage(0); return 0;
+            case WM_CLOSE: self->requestClose(); return 0;
+            case closeChecked: self->finishClose(); return 0;
         }
         return DefWindowProc(hwnd, msg, w, l);
     }
@@ -165,6 +238,47 @@ private:
         ComPtr<ICoreWebView2Controller2> appearance;
         if (SUCCEEDED(controller.As(&appearance))) appearance->put_DefaultBackgroundColor({255,8,15,30});
         EventRegistrationToken token {};
+        if (custom) {
+            settings->put_IsZoomControlEnabled(FALSE);
+            controller->add_MoveFocusRequested(Callback<ICoreWebView2MoveFocusRequestedEventHandler>(
+                [this](auto*,ICoreWebView2MoveFocusRequestedEventArgs* e)->HRESULT {
+                    COREWEBVIEW2_MOVE_FOCUS_REASON reason;
+                    e->get_Reason(&reason);
+                    if (!frame.immersive()) {
+                        e->put_Handled(TRUE);
+                        frame.traverse(reason==COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS);
+                    }
+                    return S_OK;
+                }).Get(),&token);
+            controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+                [this](auto*,ICoreWebView2AcceleratorKeyPressedEventArgs* e)->HRESULT {
+                    UINT key=0; COREWEBVIEW2_KEY_EVENT_KIND kind; INT lparam=0;
+                    e->get_VirtualKey(&key); e->get_KeyEventKind(&kind); e->get_KeyEventLParam(&lparam);
+                    if (kind!=COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN&&kind!=COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
+                    bool system=(lparam&(1<<29))!=0;
+                    if (key==VK_F11 || (system&&(key==VK_SPACE||key==VK_F4))) {
+                        e->put_Handled(TRUE);
+                        if (!(lparam&(1<<30))) {
+                            if (key==VK_F11) PostMessage(window,caption::changeMode,0,0);
+                            else PostMessage(window,WM_SYSCOMMAND,key==VK_SPACE?SC_KEYMENU:SC_CLOSE,VK_SPACE);
+                        }
+                    }
+                    return S_OK;
+                }).Get(),&token);
+        }
+        if (!smoke) {
+            ComPtr<ICoreWebView2_4> downloads;
+            if (SUCCEEDED(web.As(&downloads))) downloads->add_DownloadStarting(
+                Callback<ICoreWebView2DownloadStartingEventHandler>([this](auto*,ICoreWebView2DownloadStartingEventArgs* e)->HRESULT {
+                    saving.erase(std::remove_if(saving.begin(),saving.end(),[](const auto& op){
+                        COREWEBVIEW2_DOWNLOAD_STATE state {};
+                        return FAILED(op->get_State(&state)) || state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                    }),saving.end());
+                    ComPtr<ICoreWebView2DownloadOperation> op;
+                    if (SUCCEEDED(e->get_DownloadOperation(&op))) saving.push_back(op);
+                    return S_OK;
+                }).Get(),&token);
+        }
         // The isolated bridge test exercises the real download path without
         // opening a save dialog or placing any file in the user's Downloads.
         if (smoke) {
@@ -216,8 +330,21 @@ private:
                 const auto json = takeString(text);
                 if (json.length() > 262144) return S_OK;
                 const auto msg = juce::JSON::parse(json);
+                if (custom && msg.hasProperty("caption")) {
+                    const auto command=msg["caption"].toString();
+                    if (command=="state" && msg["title"].isString() && msg["status"].isString()
+                        && msg["mixer"].isBool() && msg["connected"].isBool() && msg["disabled"].isInt()) {
+                        frame.update(msg["title"].toString().substring(0,512).toWideCharPointer(),
+                                     msg["status"].toString().substring(0,64).toWideCharPointer(),
+                                     bool(msg["mixer"]),bool(msg["connected"]),int(msg["disabled"]));
+                    } else if (command=="toggle") frame.toggleImmersive();
+                    else if (command=="exit"&&frame.immersive()) frame.toggleImmersive();
+                    else if (command=="focusMore") frame.focusMore();
+                    return S_OK;
+                }
                 if (smoke && msg.hasProperty("test")) {
                     if (msg["test"].toString() != "ok") return fail(msg["test"].toString());
+                    if (windowTest) {PostQuitMessage(0);return S_OK;}
                     if (url.startsWith("http:")) {
                         awaitingDownload = true;
                         SetTimer(window, 2, 15000, nullptr);
@@ -233,7 +360,7 @@ private:
                 BOOL ok = FALSE;
                 args->get_IsSuccess(&ok);
                 if (!ok) return fail("Could not load the local Studio editor.");
-                if (smoke) web->ExecuteScript(smokeScript, nullptr);
+                if (smoke&&!windowTest) web->ExecuteScript(smokeScript, nullptr);
                 return S_OK;
             }).Get(), &token);
         auto injected = Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
@@ -242,8 +369,12 @@ private:
                 const auto nav = web->Navigate(url.toWideCharPointer());
                 return FAILED(nav) ? fail("Cannot open Studio.", nav) : S_OK;
             });
-        require(SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(
-            LR"(Object.defineProperty(window,'kickfoxNative',{value:true}))", injected.Get())), "Cannot attach native audio.");
+        const auto flags=String("Object.defineProperty(window,'kickfoxNative',{value:true});")+
+            (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
+            (!smoke&&url.startsWith("http:")&&!url.startsWith("http://127.0.0.1:47637/")?
+                "Object.defineProperty(window,'kickfoxTemporaryDraft',{value:true});":"")+
+            (custom?"Object.defineProperty(window,'kickfoxCaption',{value:true});":"");
+        require(SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(flags.toWideCharPointer(),injected.Get())), "Cannot attach native audio.");
     }
 
     void checkDownload() {
@@ -284,9 +415,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     juce::ScopedJuceInitialiser_GUI juce;
     const auto option = String(command).trim();
-    const bool testing = option == "--self-test" || option == "--bridge --self-test";
+    const bool probe=option=="--bridge --window-test";
+    const bool packaged = option == "--package-test" || option == "--window-test";
+    const bool testing = probe || packaged || option == "--self-test" || option == "--bridge --self-test";
     try {
-        Window app(testing, entryPoint(option == "--bridge" || option == "--bridge --self-test"));
+        // Legacy launchers already own their relay. Shift + open retains access
+        // to drafts from the old file-based offline editor.
+        const bool external=probe || option=="--bridge" || option=="--bridge --self-test";
+        const bool automatic=packaged || (option.isEmpty() && !(GetAsyncKeyState(VK_SHIFT)&0x8000));
+        auto entry=entryPoint(external);
+        StudioHelper helper;
+        bool unavailable=false;
+        if (automatic) {
+            const auto folder=File::getSpecialLocation(File::currentExecutableFile).getParentDirectory().getFullPathName();
+            const auto url=helper.start(folder.toWideCharPointer());
+            unavailable=url.empty();
+            if (!unavailable) entry=String(url);
+        }
+        Window app(testing, std::move(entry),probe || option=="--window-test",unavailable);
         return app.run(instance);
     } catch (const std::exception& e) {
         if (testing) File::getCurrentWorkingDirectory().getChildFile("native-test.txt").replaceWithText(e.what());

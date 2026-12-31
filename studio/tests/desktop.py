@@ -125,9 +125,9 @@ def exercise(page, server, backend, folder):
     preview = get("audible()")
     assert preview["master"] == -3
     assert preview["tracks"][0]["fadeOut"] == preview["tracks"][1]["fadeIn"] == 1
-    el('#aside [data-act="a"]').click()
+    el('#compare [data-act="a"]').click()
     assert get("audible()") == initial
-    el('#aside [data-act="b"]').click()
+    el('#compare [data-act="b"]').click()
     assert get("audible()") == preview
     el('#aside [data-act="keep"]').click()
     assert get("proposal === null") and get("mix") == preview

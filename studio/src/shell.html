@@ -11,7 +11,6 @@
 <div class="logo"><img src="data:image/svg+xml;base64,[[kickfox.svg]]" alt=""><img src="data:image/svg+xml;base64,[[wordmark.svg]]" alt="Kickfox"><b>Studio</b></div>
 <i class="divider"></i>
 <button id="project" data-act="project" title="Project menu"></button><span id="status" role="status">Opening…</span>
-<div class="grow"></div>
 <nav id="workspaceModes" aria-label="Workspace">
 <button data-act="workspace" data-view="arrange" data-i="panels-top-left" aria-pressed="true" aria-label="Arrange" title="Arrange · 1"><span>Arrange</span></button>
 <button data-act="workspace" data-view="mix" data-i="sliders-vertical" aria-pressed="false" aria-label="Mixer" title="Mixer · 2"><span>Mixer</span></button>
@@ -23,11 +22,14 @@
 <button data-act="save" data-i="save" aria-label="Save project file" title="Save project file · Ctrl S"></button>
 <button data-act="import" class="line" data-i="plus" aria-label="Import audio" title="Import audio"><span>Import audio</span></button>
 <button data-act="export" class="primary" data-i="download">Export<span class="long"> mix</span></button>
+<button data-act="more" id="more" data-i="ellipsis" aria-label="More actions" aria-expanded="false" title="More actions"></button>
 </header>
+<div id="moreMenu" hidden></div>
 <main>
 <section id="desk">
 <div id="bar" class="row">
 <h2 id="workspaceTitle">Arrangement</h2><i class="divider"></i>
+<button data-act="joinFocus" class="joinFocus line" hidden></button>
 <span id="editContext" hidden></span>
 <div id="editActions" class="row"><button data-act="split" data-i="scissors" aria-label="Split clip at playhead" title="Split at playhead · S"><span>Split</span></button>
 <button data-act="dup" data-i="copy" title="Duplicate clip · Ctrl D" aria-label="Duplicate"></button>
@@ -44,8 +46,10 @@
 <div class="row" id="zoomActions"><button data-act="zoomout" data-i="zoom-out" aria-label="Zoom out" title="Zoom out · −"></button>
 <button data-act="zoomin" data-i="zoom-in" aria-label="Zoom in" title="Zoom in · +"></button>
 <button data-act="fit" data-i="scan" aria-label="Fit song" title="Fit whole song · F"></button></div>
+<button data-act="inspector" class="inspectToggle" aria-label="Show or hide inspector" title="Show or hide inspector"></button>
 <button data-act="panel" class="reopen" data-i="panel-right-open" aria-label="Show mix assistant" title="Show mix assistant"></button>
 </div>
+<div id="songRail"><div class="overview" title="Seek through the whole song"><canvas id="sweep"></canvas><div id="overviewPlay"></div><input type="range" id="scrub" min="0" max="35" step=".01" value="0" aria-label="Song position in seconds"></div></div>
 <div id="timeline"></div>
 <div id="console" hidden></div>
 <div id="inspect"></div>
@@ -53,7 +57,6 @@
 <aside id="aside"></aside>
 </main>
 <footer>
-<div id="songRail"><div id="now"></div><div class="overview" title="Seek through the whole song"><canvas id="sweep"></canvas><div id="overviewPlay"></div><input type="range" id="scrub" min="0" max="35" step=".01" value="0" aria-label="Song position in seconds"></div></div>
 <div class="transport">
 <button data-act="start" data-i="skip-back" title="Go to start · Home" aria-label="Go to start"></button>
 <button data-act="play" id="play" data-i="play" title="Play or pause · Space" aria-label="Play"></button>
@@ -63,13 +66,15 @@
 </div>
 <div id="compare" class="row"></div>
 <div id="masterOutput" aria-label="Stereo master output" role="group">
-<b>Master</b>
+<b>Master<small id="masterGain"></small></b>
 <div class="meterPair">
 <div class="peakRow">L<div class="meter"><i id="meter-left"></i></div></div>
 <div class="peakRow">R<div class="meter"><i id="meter-right"></i></div></div>
+<div class="meterScale"><span>−48</span><span>−24</span><span>−12</span><span>−6</span><span>0</span></div>
 </div>
 <small id="pk">−∞ dB</small>
 </div>
+<button id="exitFull" data-act="leaveImmersive" hidden>Exit immersive <kbd>F11</kbd></button>
 </footer>
 </div>
 <div id="dragCover" hidden>Drop audio files to review</div>
