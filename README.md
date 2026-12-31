@@ -1,41 +1,70 @@
+<!-- 2026-12-31 | 6.3 Astra | Pro | Fast mode off -->
+
 <h1 align="center">
   <img src="docs/images/kickfox.svg" width="100%" alt="Kickfox — Music Player and Studio">
 </h1>
 
 <p align="center">
-  <a href="#music-player">Player</a> &nbsp; · &nbsp;
+  <strong>Mix on Windows. Listen offline on Android or the web.</strong>
+</p>
+
+<p align="center">
   <a href="#kickfox-studio">Studio</a> &nbsp; · &nbsp;
-  <a href="#take-a-mix-to-android">Transfer</a> &nbsp; · &nbsp;
+  <a href="#music-player">Player</a> &nbsp; · &nbsp;
+  <a href="#take-a-mix-to-android">To Android</a> &nbsp; · &nbsp;
   <a href="#documentation">Docs</a>
 </p>
 
-<p align="center">
-  Play your music offline on <strong>Android and the web</strong>. Record, mix and master in <strong>Kickfox Studio for Windows</strong>.
-</p>
+## Kickfox Studio
 
-<p align="center">
-  <a href="docs/images/player.jpg"><img src="docs/images/player.jpg" width="400" alt="Kickfox web player playing Foxfire beside the local library and Fox Mix"></a>
-  <a href="docs/images/studio.png"><img src="docs/images/studio.png" width="400" alt="Kickfox Studio previewing a crossfade between two takes, with the master gain change excluded"></a>
-</p>
+Record takes, edit MIDI and mix stems offline on Windows x64. With [Codex](studio/MCP-SETUP.md) enabled, you can preview a suggested mix and keep only the edits you like.
+
+![Codex proposes two one-second fades and a master gain cut. The user deselects the cut, switches between A Current and B Preview, then keeps both fades.](docs/images/studio-review.gif)
+
+*Both fades are kept. Master gain stays at 0.0 dB.*
+
+Scripted Codex demo with test waveforms · 10 seconds, silent · [Full Studio screenshot](docs/images/studio.png)
+
+### Try the crossfade offline
+
+1. Open `Kickfox-Studio.exe` ([build instructions](#build-studio-on-windows)). If another song opens, choose **Project → Open Foxfire demo**.
+2. Press **Space**. Listen for the jump in volume where the two takes overlap at **0:17**.
+3. Choose **Tools → Smooth the join**. This offline tool suggests just the two fades. Switch between **A Current** and **B Preview** while the loop plays.
+4. Select the changes you want and choose **Keep**. You can undo either fade separately in **Decisions**.
+
+For optional Codex chat, sign in to the Windows Codex CLI and choose **Codex → Enable for this song**. Access starts off for each song.
+
+### Build Studio on Windows
+
+Studio uses C++17 and JUCE. Install the [Windows prerequisites](studio/README.md#windows-desktop), then build, test and launch from the repository root in PowerShell.
+
+```powershell
+python studio/build_windows.py
+.\builds\Kickfox-Studio\Kickfox-Studio.exe
+```
+
+Keep the application folder together. After the first build, double-click `Kickfox-Studio.exe` to launch. The local helper starts automatically. Hold **Shift** at launch to open Studio without it.
 
 ## Music player
 
 Play four [original instrumentals](docs/DESIGN.md#music-and-artwork) or add your own files with **Library → Import**. Kickfox remembers your queue and playback position. No account, ads or subscription.
 
-**Try it in a browser.** With Node.js 24 and npm installed, run these commands from the repository root.
+**Try it in a browser.** Install Node.js 24 and npm, then run these commands from the repository root.
 
 ```sh
 npm ci
 npm run web
 ```
 
-For Android, [set up the SDK and JDK 17](docs/ANDROID.md#local-preview) first. After `npm ci`, choose a target.
+For Android builds, [set up the SDK and JDK 17](docs/ANDROID.md#local-preview). After `npm ci`, choose a target.
 
 | Target | Command |
 | --- | --- |
 | Android device or emulator | `npm run android` |
 | [Test-signed APK](docs/ANDROID.md#local-preview) in `builds/` | `npm run android:apk` |
 | Offline web player at `dist/Kickfox.html` | `npm run preview:build` |
+
+[![Foxfire by Arc Relay in the web player, with playback controls beside the local library and Fox Mix.](docs/images/player.jpg)](docs/images/player.jpg)
 
 <details>
 <summary><strong>Fox Mix, sleep timer and shortcuts</strong></summary>
@@ -58,23 +87,6 @@ Import MP3, M4A, AAC, WAV or FLAC where supported. Kickfox skips identical copie
 **Settings → Import playlist links** reads [Spotify metadata](tests/links.json) from a local JSON file of up to 5,000 unique IDs and 1 MiB. Unique matches play from your library. Other links open Spotify. Kickfox never signs in to Spotify, downloads tracks or syncs playlists.
 
 </details>
-
-## Kickfox Studio
-
-Record takes, edit MIDI and mix stems offline in a Windows x64 editor powered by C++17 and JUCE.
-
-**Already built?** Double-click `Kickfox-Studio.exe`. Keep the application folder together. The local helper starts automatically. Hold **Shift** at launch to open the editor without it.
-
-**From source**, install the [Windows prerequisites](studio/README.md#windows-desktop), then build, test and launch from the repository root.
-
-```powershell
-python studio/build_windows.py
-.\builds\Kickfox-Studio\Kickfox-Studio.exe
-```
-
-**Hear a crossfade.** Press **Space** in the demo and listen at 0:17. Choose **Tools → Smooth the join**, then switch between **A Current** and **B Preview**. Select the edits you want and choose **Keep**. Undo them in **Decisions**.
-
-[Codex](studio/MCP-SETUP.md) is optional. Sign in to the Windows Codex CLI and choose **Codex → Enable for this song**. A proposed mix stays in preview until you approve it.
 
 ## Take a mix to Android
 
