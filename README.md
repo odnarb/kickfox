@@ -1,54 +1,101 @@
-# Kickfox
+<h1 align="center">
+  <img src="docs/images/kickfox.svg" width="100%" alt="Kickfox — Music Player and Studio">
+</h1>
 
-<img src="assets/kickfox.svg" alt="Kickfox" width="96">
+<p align="center">
+  <a href="#music-player">Player</a> &nbsp; · &nbsp;
+  <a href="#kickfox-studio">Studio</a> &nbsp; · &nbsp;
+  <a href="#take-a-mix-to-android">Transfer</a> &nbsp; · &nbsp;
+  <a href="#documentation">Docs</a>
+</p>
 
-Kickfox is a local music player for Android. Open it to hear one of four original instrumentals or bring your own music. No account, server, ads or subscription. Built with Expo, React Native and TypeScript.
+<p align="center">
+  Play your music offline on <strong>Android and the web</strong>. Record, mix and master in <strong>Kickfox Studio for Windows</strong>.
+</p>
 
-## Listen
+<p align="center">
+  <a href="docs/images/player.jpg"><img src="docs/images/player.jpg" width="400" alt="Kickfox web player playing Foxfire beside the local library and Fox Mix"></a>
+  <a href="docs/images/studio.png"><img src="docs/images/studio.png" width="400" alt="Kickfox Studio previewing a crossfade between two takes, with the master gain change excluded"></a>
+</p>
 
-- **Play** starts the current song. Tap the artwork to expand it, swipe sideways to skip, or tap the logo to open the library. The queue, position, likes, shuffle, repeat and sort order survive a restart. Playback starts paused unless you enable **Play on launch**.
-- **Library → Import** copies MP3, M4A, AAC, WAV or FLAC files selected through the system picker. Codec support varies by device. Byte-identical imports are skipped. Use an `Artist - Song.mp3` filename, basic MP3 tags or **Edit song** to set credits.
-- **Fox Mix** builds a queue of up to 30 local songs using likes and listening history. **Recently played** holds 40 distinct songs. **Up next → Save playlist** keeps the current order. Editing a saved playlist or importing files leaves the active queue alone.
-- **More → Sleep timer** pauses at the end of this song or after 15, 30, 45 or 60 minutes. End of song takes priority over repeat. A manual track change cancels it. Minute timers use a wall-clock deadline, so suspension can delay the stop. A cold launch clears timers.
+## Music player
 
-## Run locally
+Play four [original instrumentals](docs/DESIGN.md#music-and-artwork) or add your own files with **Library → Import**. Kickfox remembers your queue and playback position. No account, ads or subscription.
 
-Install Node 24 and npm. For Android, use JDK 17, the Android SDK and a device or emulator. Set `JAVA_HOME` and `ANDROID_HOME` before building.
+**Try it in a browser.** With Node.js 24 and npm installed, run these commands from the repository root.
 
 ```sh
 npm ci
-npm run android
+npm run web
 ```
 
-**Build an installable Android preview** with `npm run android:apk`. The command regenerates the native project and writes `builds/Kickfox-1.0.0-preview.apk`. It runs without Metro. This local build uses a test signature. See the [Android release notes](docs/ANDROID.md) before sharing a build.
+For Android, [set up the SDK and JDK 17](docs/ANDROID.md#local-preview) first. After `npm ci`, choose a target.
 
-**Run in a browser** with `npm run web` or run `npm run preview:build` and open `dist/Kickfox.html` offline. On a wide display the library sits beside the player. With the page focused, Space toggles playback, Left/Right seek ten seconds, Shift+Left/Right change tracks, Up/Down adjust volume and M toggles mute. A packaged desktop application is planned.
+| Target | Command |
+| --- | --- |
+| Android device or emulator | `npm run android` |
+| [Test-signed APK](docs/ANDROID.md#local-preview) in `builds/` | `npm run android:apk` |
+| Offline web player at `dist/Kickfox.html` | `npm run preview:build` |
+
+<details>
+<summary><strong>Fox Mix, sleep timer and shortcuts</strong></summary>
+
+**Fox Mix** builds a queue of up to 30 songs from likes and listening history. Choose **Up next → Save playlist** to keep that order. **More → Sleep timer** stops at the end of a song or after 15, 30, 45 or 60 minutes.
+
+Tap the artwork to expand it, swipe sideways to skip, or tap the fox to open the library. On the web, use **Space** to play or pause, **← / →** to seek ten seconds, **Shift + ← / →** to skip tracks, **↑ / ↓** for volume and **M** to mute.
+
+</details>
+
+<details>
+<summary><strong>Imports, backups and privacy</strong></summary>
+
+Import MP3, M4A, AAC, WAV or FLAC where supported. Kickfox skips identical copies. Set credits with an `Artist - Song.mp3` filename, MP3 tags or **Edit song**.
+
+**Keep your originals.** Android stores private copies with system backup disabled. The web player uses IndexedDB. Uninstalling, clearing site data or moving the offline HTML file can make imports unavailable.
+
+**Settings → Export backup** saves playlists, favorites and song references in JSON. It excludes audio, artwork choices, history, Spotify links and the queue. Treat backups as private. Import the originals before restoring on a new device. Kickfox matches IDs or unique title and artist pairs.
+
+**Settings → Import playlist links** reads [Spotify metadata](tests/links.json) from a local JSON file of up to 5,000 unique IDs and 1 MiB. Unique matches play from your library. Other links open Spotify. Kickfox never signs in to Spotify, downloads tracks or syncs playlists.
+
+</details>
 
 ## Kickfox Studio
 
-[Studio](studio/README.md) is a separate Windows x64 C++/JUCE editor for arranging takes, mixing stems and exporting a song for Kickfox. Build and test with `python studio/build_windows.py`. Double-click `builds/Kickfox-Studio/Kickfox-Studio.exe` to edit or use Codex. Its local helper starts automatically. Hold Shift while launching to open the offline editor. The Android and web builds above are for the music player.
+Record takes, edit MIDI and mix stems offline in a Windows x64 editor powered by C++17 and JUCE.
 
-## Your music and privacy
+**Already built?** Double-click `Kickfox-Studio.exe`. Keep the application folder together. The local helper starts automatically. Hold **Shift** at launch to open the editor without it.
 
-Native imports are private app copies. Android system backup is disabled. The browser uses IndexedDB and warns if imports are temporary. Clearing site data, uninstalling or changing the browser or local HTML path can make those copies unavailable. Keep the original files.
+**From source**, install the [Windows prerequisites](studio/README.md#windows-desktop), then build, test and launch from the repository root.
 
-**Settings → Export backup** saves a JSON file of playlists, favorites and the song references they need. Audio, artwork choices, listening history, Spotify links and the queue stay out of that file. Import the original songs on the new device first, then restore. Kickfox matches by ID or unique title and artist and reports skipped entries. Backups can reveal listening preferences.
-
-**Settings → Import playlist links** optionally loads one Spotify metadata list from a local JSON file. See [the example](tests/links.json) for the format. Its IDs are fictional. A raw array of items also works. The file can contain up to 5,000 unique track or episode IDs within 1 MiB. A playlist ID is optional. Matching title and artist pairs play imported songs in list order. Ambiguous matches are skipped. External links pause playback and open Spotify. There is no Spotify login, download or synchronization.
-
-## Check the build
-
-```sh
-npx playwright install chromium
-npm run verify
+```powershell
+python studio/build_windows.py
+.\builds\Kickfox-Studio\Kickfox-Studio.exe
 ```
 
-Set `CHROMIUM_PATH` to use an existing Chromium browser instead. Verification runs TypeScript, unit tests, three offline browser suites and Android and iOS JavaScript exports. The APK build and device checks are separate.
+**Hear a crossfade.** Press **Space** in the demo and listen at 0:17. Choose **Tools → Smooth the join**, then switch between **A Current** and **B Preview**. Select the edits you want and choose **Keep**. Undo them in **Decisions**.
 
-## Project notes
+[Codex](studio/MCP-SETUP.md) is optional. Sign in to the Windows Codex CLI and choose **Codex → Enable for this song**. A proposed mix stays in preview until you approve it.
 
-- [Product scope and desktop plan](docs/PRODUCT.md)
-- [Android builds and device testing](docs/ANDROID.md)
-- [Design, original recordings and artwork](docs/DESIGN.md)
-- [Preliminary name research](docs/NAME-CHECK.md)
-- [Manrope font license](assets/Manrope-OFL.txt)
+## Take a mix to Android
+
+1. In Studio, choose **Export mix**. Save a 24-bit WAV, or a smaller MP3 with [FFmpeg](studio/README.md#local-services).
+2. Copy the file to your phone and select it in **Kickfox → Library → Import**.
+3. To add the song to an existing playlist, open it and choose **Edit playlist**.
+
+## Documentation
+
+| Player | Studio |
+| --- | --- |
+| [Product and architecture](docs/PRODUCT.md) | [Studio guide](studio/README.md) |
+| [Android builds and testing](docs/ANDROID.md) | [Recording, effects and mastering](studio/PRODUCTION.md) |
+| [Artwork, music and identity](docs/DESIGN.md) | [Piano roll, drums and MIDI](studio/COMPOSE.md) |
+| [Name research](docs/NAME-CHECK.md) · [Manrope license](assets/Manrope-OFL.txt) | [Codex and MCP setup](studio/MCP-SETUP.md) |
+
+<details>
+<summary><strong>Verify a build</strong></summary>
+
+**Player.** After `npm ci`, run `npx playwright install chromium` or set `CHROMIUM_PATH` to an installed browser. Run `npm run verify` for type checks, unit tests, an offline web build, three browser suites and Android and iOS JavaScript exports. [Device testing](docs/ANDROID.md) is separate.
+
+**Studio.** The Windows build tests the native engine, window and packaged startup. Follow the [Studio verification guide](studio/README.md#source-and-checks) for the portable editor, chat and MCP tests.
+
+</details>
