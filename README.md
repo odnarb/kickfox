@@ -96,6 +96,8 @@ Import MP3, M4A, AAC, WAV or FLAC where supported. Kickfox skips identical copie
 
 ## Documentation
 
+[Studio roadmap](docs/ROADMAP.md) · [Music as a Service](docs/ROADMAP.md#music-as-a-service) · [Library lab](docs/ROADMAP.md#library-lab)
+
 | Player | Studio |
 | --- | --- |
 | [Product and architecture](docs/PRODUCT.md) | [Studio guide](studio/README.md) |

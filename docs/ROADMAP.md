@@ -1,0 +1,56 @@
+# Kickfox roadmap
+
+**Direction** — Make Studio the place to finish a song, Player the place to hear it in daily life, and Cloud an optional way to connect people and devices.
+
+The [Windows editor](../studio/README.md) is at 0.5. The [Android and web player](PRODUCT.md) is at 1.0. The milestones below are Studio targets. Cloud, subscription tiers and library experiments are proposals. The current handoff uses [manual export and import](../README.md#take-a-mix-to-android).
+
+## Studio milestones
+
+| Target | Work | How we'll know it works |
+| --- | --- | --- |
+| **0.6 · Audio foundation** | Stream media to and from disk. Add incremental saves, crash recovery, FLAC export, verified loudness and true-peak metering, parametric EQ, compression and limiting. | Keep a five-minute original and four full-length stems together. Edit, recover after a forced exit, reopen and render the approved mix. Compare measurements against an independent reference. |
+| **0.7 · Production** | Add live VST3 chains, buses, sends, sidechains, overdubbing, latency compensation, time stretching, pitch editing, instruments and automation. | Record over playback on a physical interface, measure alignment, reopen a plug-in chain and recover gracefully when a plug-in is missing. |
+| **0.8 · AI engineer** | Compare a reference track, flag masking, suggest arrangement and genre-aware changes, and offer multiple edits for a selected passage. | Audition candidates at matched loudness. Keep one change, undo it and verify that a stale proposal cannot alter a newer revision. |
+| **0.9 · Connected listening** | Pair devices by QR code, transfer over local Wi-Fi, compare versions on Android and return timestamped notes. Pilot private sync and revocable review links. | Retry an interrupted transfer without duplicates. Preserve the old version and active queue. Return feedback to the correct revision. |
+| **1.0 · Release** | Test hardware, migration and recovery. Prepare a signed installer, updates, licensing review and a musician beta. Add accounts and billing only if the service pilot warrants them. | A new user can install, finish a mix, review it on a phone, update Studio and reopen the original project. Local editing and playback keep working offline. |
+
+## Music as a Service
+
+**First experiment alongside 0.6** — Send an approved render to a paired phone on the same network. A listener leaves “bass covers the piano” at 2:14. Studio opens that moment in the exact revision, even if a newer mix exists. The creator can request a change, compare it and decide what to keep.
+
+Start with the existing export history and player import flow. Track transfer, import and listener confirmation separately. A successful copy cannot establish that someone listened. Compare this workflow with manual transfer on a real phone. Measure time to first playback, correctly linked notes and whether musicians return for a second revision.
+
+### Business hypothesis
+
+Offer services around music people create or bring themselves. A licensed streaming catalog is outside this plan. Treat the monthly prices below as examples for customer interviews only.
+
+| Tier | Proposed value |
+| --- | --- |
+| **Player and Studio · Free** | Local playback, editing, recording, export and direct device transfer. |
+| **Plus · $9** | Private sync across networks, version history and backup. |
+| **Pro · $19** | Metered hosted processing for stems, AI assistance and mastering. |
+| **Teams · $39+** | Shared projects, client reviews, access controls and approvals. |
+
+Validate repeated use, willingness to pay and cost per stored or processed song before buying infrastructure. Make uploads opt-in, explain retention and deletion, and keep cloud access separate from [per-song Codex consent](../studio/MCP-SETUP.md). A reviewer or AI suggestion never commits an edit on the creator's behalf.
+
+## Library lab
+
+Keep the C++ and JUCE engine, existing interfaces and Python processing tools. Consider Go for a future service or Rust for a measured, isolated need.
+
+Start each experiment in a separate worktree with its own build directory, test profile and disposable project copies. Keep candidate dependencies out of the shipping build. Run the same test through each implementation. Add a shared adapter only when two implementations need it.
+
+| Experiment | How tightly coupled? | First comparison |
+| --- | --- | --- |
+| **Loudness** | Low for an independent checker. Replacing the meter also affects mastering and AI decisions. | Run [libebur128](https://github.com/jiixyj/libebur128) beside [Studio's meter](../studio/src/analysis.js) on identical PCM. Investigate disagreements against reference signals. |
+| **Lossless export** | Low at the encoder boundary. Player compatibility still needs testing. | Compare [JUCE FLAC](https://docs.juce.com/master/classjuce_1_1FlacAudioFormat.html) with the WAV master. Verify decoded sample equality, tags, seek and Android playback. |
+| **Time and pitch** | Moderate for an offline render. Live stretching affects latency, automation and timeline alignment. | Audition [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) on drums, piano and sustained chords. Check transients, duration and loop seams. |
+| **Disk streaming** | Deep. [Tracks](../studio/native/Mixer.h) own decoded buffers and [project saves](../studio/src/sessions.js) embed media. | Compare JUCE [read-ahead](https://docs.juce.com/master/classjuce_1_1BufferingAudioReader.html) and [background writing](https://docs.juce.com/master/classjuce_1_1AudioFormatWriter_1_1ThreadedWriter.html) with today's in-memory path. Test slow disks, cancellation and recovery. |
+| **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
+
+**Start with disk streaming.** Four five-minute stereo stems at 48 kHz and 16 bits use about 220 MiB before the original, exceeding the [192 MiB project budget](../studio/src/production.js). Keep the current engine as the baseline. Record rejected projects as limits, then compare both paths on workloads both can open.
+
+### Rules for adopting a library
+
+1. **Compare the same work.** Pin the candidate version and record the machine, driver, buffer size and fixture. Test the 35-second demo, a five-minute multitrack song and an eight-input take. Measure memory, dropouts, latency, save and reopen time, and render speed as applicable. Use blind, loudness-matched listening tests for changes to sound.
+2. **Keep projects portable.** Define only the boundary under test. Use Kickfox-owned frame positions, channel layouts and parameter units. Keep vendor objects behind the adapter. If an algorithm changes the sound, preserve the old rendering path or a frozen render for existing projects. Recompute previews before approval.
+3. **Make a separate adoption decision.** Record results, regressions, licensing, packaging cost, migration and rollback. Promote a candidate only for a demonstrated benefit with passing project, playback, export and approval tests. Otherwise retain the baseline and discard the experiment.
