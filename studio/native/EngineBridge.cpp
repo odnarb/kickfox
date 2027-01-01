@@ -40,6 +40,9 @@ void EngineBridge::reset() {
     cancelled = true;
     if (worker.valid()) { worker.wait(); worker = {}; }
     if (upload.valid()) { upload.wait(); upload = {}; }
+    if (draftJob.valid()) { draftJob.wait(); draftJob = {}; }
+    draftBlock = {};
+    drafts.reset();
     input = bounce = {};
     playback.clear();
     writing.reset();
@@ -147,13 +150,84 @@ void EngineBridge::finishRender(int id) {
     bounce = {};
 }
 
+// Draft I/O has its own slot so flushing audio never stalls playback, export
+// or the window thread. Only the window thread owns the shared buffer.
+void EngineBridge::draftCommand(int id, const var& request) {
+    const auto op = request["op"].toString();
+    require(!draftJob.valid(), "Wait for the draft operation to finish.");
+    if (op == "draftBuffer") {
+        const int bytes = integer(request["bytes"], 1, DraftStore::packet);
+        draftBlock = allocate(id, (bytes + 3) / 4, 1);
+        draftBlock.encodedBytes = bytes;
+        return transfer(draftBlock, true);
+    }
+    const bool reading = op == "draftRead";
+    if (reading || op == "draftWrite") {
+        const int size = integer(request["size"], 1, DraftStore::limit);
+        const int offset = integer(request["offset"], 0, size - 1);
+        const int bytes = std::min(DraftStore::packet, size - offset);
+        const auto key = identifier(request["key"]);
+        if (reading) {
+            draftBlock = allocate(id, (bytes + 3) / 4, 1);
+            draftBlock.encodedBytes = bytes;
+        } else {
+            require(draftBlock.buffer && draftBlock.encodedBytes == bytes, "Missing draft data.");
+            draftBlock.id = id;
+        }
+        draftJob = std::async(std::launch::async, [=, data = draftBlock.data] {
+            Notify notify {window, draftReady, id};
+            if (reading) {
+                if (bytes % 4) data[bytes / 4] = 0;
+                drafts.read(key, size, offset, data, bytes);
+            } else drafts.write(key, size, offset, data, bytes);
+            return var(reading);
+        });
+        return;
+    }
+    std::set<String> keep;
+    if (op == "draftRetain") {
+        const auto* keys = request["keys"].getArray();
+        require(keys && keys->size() <= 64, "Invalid draft source list.");
+        for (const auto& key : *keys) keep.insert(identifier(key));
+    } else require(op == "draftList", "Unknown draft operation.");
+    draftBlock = {id};
+    draftJob = std::async(std::launch::async, [this, id, op, keep] {
+        Notify notify {window, draftReady, id};
+        // A renderer can lose its shared buffer between writes. Each new
+        // snapshot starts with a list, so a failed upload cannot block retry.
+        drafts.reset();
+        if (op == "draftList") return drafts.list();
+        drafts.retain(keep);
+        return var(false);
+    });
+}
+
+void EngineBridge::finishDraft(int id) {
+    if (!draftJob.valid() || id != draftBlock.id) return;
+    try {
+        const auto result = draftJob.get();
+        if (result.isBool() && bool(result)) transfer(draftBlock, false);
+        else {
+            auto status = reply(id);
+            if (result.isArray()) status.getDynamicObject()->setProperty("files", result);
+            send(status);
+        }
+    } catch (const std::exception& e) {
+        drafts.reset();
+        send(error(id, e.what()));
+    }
+    draftBlock = {};
+}
+
 void EngineBridge::dispatch(const var& request) {
     int id = 0;
     try {
         id = integer(request["id"], 1, INT_MAX);
         const auto op = request["op"].toString();
         auto result = reply(id);
-        if (op == "allocate") {
+        if (op.startsWith("draft")) {
+            return draftCommand(id, request);
+        } else if (op == "allocate") {
             const auto key = identifier(request["key"]);
             const int frames = integer(request["frames"], 1, DiskSource::packet);
             const int channels = integer(request["channels"], 1, 2);
@@ -279,6 +353,8 @@ void EngineBridge::tick() {
     }
     if (upload.valid() && upload.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         finishUpload(uploadId);
+    if (draftJob.valid() && draftJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        finishDraft(draftBlock.id);
     Meter m;
     if (transport.poll(m) && m.revision == revision) {
         auto v = reply(0);

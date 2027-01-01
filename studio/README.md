@@ -80,7 +80,9 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Windows system menu | Alt Space |
 | Close a menu or dialog, cancel a drag, leave immersive mode or hide the assistant | Escape |
 
-The latest draft uses the local WebView2 profile when available. Autosave reuses unchanged audio and commits new sources and the edit together. Wait for **Draft saved** before closing. Older drafts upgrade on the next save. Recovery restores the last completed save in that profile, which can differ between application paths and ports.
+Wait for **Draft saved** before closing. Recovery restores the last completed save in the current WebView2 profile. Older inline and chunked drafts upgrade on the next successful save. Normal and offline launches use separate audio folders in that profile, `Kickfox-Draft-Local` and `Kickfox-Draft-Offline`. Temporary helper ports keep their browser-only drafts.
+
+Studio writes changed sources to new files, checks each packet on recovery and reuses unchanged audio. It flushes new files before committing the edit and recording identity, then removes unreferenced files. If a draft cannot be read, Studio opens the demo with autosave paused. Reopen Studio or choose a saved project. Confirming a replacement will retire the protected draft.
 
 If Studio exits mid-take, check the [recording recovery prompt](PRODUCTION.md#recover-an-unfinished-recording) on the next launch or choose **Project → Recover recordings**. You choose which recording to use and whether to add it to the current song. Only complete frames written across all inputs are available. Audio still in the queue can be lost.
 
@@ -129,7 +131,7 @@ The true-peak meter estimates intersample peaks at four times the 48 kHz sample 
 | Format | When to choose it |
 | --- | --- |
 | WAV | Default stereo master at 48 kHz, 24-bit PCM. Use it when exact playback timing across devices matters. |
-| FLAC | Lossless stereo at 48 kHz, 24 bits with title and artist tags. Compression varies with the material. Check the ending on the target device. The [Android test](../docs/ROADMAP.md#first-results-for-06) found a short tail on one system decoder path. |
+| FLAC | Lossless stereo at 48 kHz, 24 bits with title and artist tags. Compression varies with the material. [Kickfox on a Samsung](../docs/ROADMAP.md#first-results-for-06) delivered the full 118-second test export. Seeking can land on a nearby audio block. Keep the suggested filename so Kickfox recognizes the credits. |
 | MP3 | Tagged 256 kbps listening copy. Requires FFmpeg and may include encoder padding. |
 
 Copy the file to Android. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.
@@ -163,7 +165,7 @@ To recreate the 118-second Android test file, run `python studio/tests/flac_expo
 
 **Meter calibration** — Run `node --test studio/tests/meter_reference.test.cjs` to check integrated LUFS and sample peak against fixed libebur128 references. The suite also checks true peaks against known crests and, when available, live FFmpeg readings. It includes silence, gating thresholds and intersample overloads at chunk boundaries. Formal compliance testing remains separate.
 
-**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. The shorter native tests also check cancellation, retry, meter agreement and byte equality with the original renderer.
+**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. Run the same command with `--interrupt` for the smaller CTest recovery scenario covering two forced exits during draft replacement, failed migration and corruption.
 
 **Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 

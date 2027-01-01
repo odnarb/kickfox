@@ -3,6 +3,7 @@
 #include "Session.h"
 #include "DiskPlayback.h"
 #include "FlacExport.h"
+#include "DraftStore.h"
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -19,8 +20,11 @@ public:
     explicit EngineBridge(bool test) : testMode(test) {}
     static constexpr UINT audioUploaded = WM_APP + 95;
     static constexpr UINT renderReady = WM_APP + 96;
+    static constexpr UINT draftReady = WM_APP + 97;
     void connect(ICoreWebView2Environment* env, ICoreWebView2* view, HWND);
     void setTakeFolder(const juce::File& folder) { output.setTakeFolder(folder); }
+    void setDraftFolder(const juce::File& folder) { drafts.setRoot(folder); }
+    void finishDraft(int id);
     void finishUpload(int id);
     void finishRender(int id);
     void reset();
@@ -39,6 +43,7 @@ private:
     void commit(int id, const juce::var&);
     void render(int id, const juce::var&);
     void renderAsync(std::function<void()>);
+    void draftCommand(int id, const juce::var&);
 
     bool testMode;
     HWND window = nullptr;
@@ -55,6 +60,9 @@ private:
     int uploadId = 0;
     juce::String loading;
     Block input, bounce;
+    DraftStore drafts;
+    Block draftBlock;
+    std::future<juce::var> draftJob;
     std::unique_ptr<DiskRender> disk;
     std::unique_ptr<FlacExport> flac;
     int flacBytes = 0;

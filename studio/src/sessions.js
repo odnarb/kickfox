@@ -9,8 +9,8 @@ function storage(){
   })
 }
 // The same source key can represent different audio after opening a project.
-// Cache by immutable bytes instead. Audio, deletions and the last committed
-// snapshot share one IndexedDB transaction, including on the first upgrade.
+// Cache by immutable bytes instead. Desktop audio lives in write-once
+// files. Only the strict IndexedDB commit makes a set of files current.
 const draftKeys=new WeakMap()
 // A project can reuse a source ID for new audio. Compare every block, keeping
 // the immutable original until the first mismatch, then copy the common prefix.
@@ -33,12 +33,96 @@ function sourceReader(size,previous){
     }
   }
 }
-// Large records spill into WebView2 blob storage. A second 302 MiB draft
-// could then fail with InvalidBlob even with ample disk space.
+const diskKeys=new WeakMap(),draftPacket=4*1024**2
+// If recovery failed, the demo is only a fallback view. Never autosave
+// that view over the user's unreadable draft without an explicit replacement.
+let draftProtected=false
+function replaceDraft(message){
+  if(draftProtected)return confirm('Studio could not read your last draft. Replace it and its audio?')
+  return !dirty||confirm(message)
+}
+async function storeDraftAudio(snapshot,sources){
+  const {files}=await engine.request('draftList')
+  const saved=new Map(files.map(f=>[f.key,f.size]))
+  for(const [i,bytes] of sources.entries()){
+    const size=bytes.byteLength
+    let key=diskKeys.get(bytes)
+    if(!key||saved.get(key)!==size){
+      key=id().replaceAll('-','')
+      for(let offset=0;offset<size;offset+=draftPacket){
+        const count=Math.min(draftPacket,size-offset)
+        await engine.request('draftBuffer',{bytes:count},(m,data)=>{
+          if(m.bytes!==count)throw Error('Wrong draft buffer size.')
+          new Uint8Array(data.buffer,0,count).set(new Uint8Array(bytes,offset,count))
+        })
+        await engine.request('draftWrite',{key,size,offset})
+      }
+      // The final write has been flushed. Never reuse a partial file.
+      diskKeys.set(bytes,key)
+      saved.set(key,size)
+    }
+    Object.assign(snapshot.files[i],{disk:key,size})
+  }
+  snapshot.draftStorage='disk-1'
+}
+async function loadDraftAudio(snapshot){
+  if(!window.kickfoxDiskDraft||!Array.isArray(snapshot.files)||snapshot.files.length>64)
+    throw Error('Open this draft with the Windows editor.')
+  let total=0
+  for(const f of snapshot.files){
+    const {disk:key,size}=f
+    if(typeof key!=='string'||!/^[0-9a-f]{32}$/.test(key)||!Number.isSafeInteger(size)||
+        size<=0||(total+=size)>MEDIA_BUDGET)throw Error('Invalid draft audio.')
+    const previous=media.get(f.key)?.raw
+    const reader=sourceReader(size,diskKeys.get(previous)===key?previous:null)
+    for(let offset=0;offset<size;offset+=draftPacket){
+      await engine.request('draftRead',{key,size,offset},(m,data)=>{
+        if(m.bytes!==Math.min(draftPacket,size-offset))throw Error('Incomplete draft audio.')
+        reader.append(new Uint8Array(data.buffer,0,m.bytes))
+      })
+    }
+    f.bytes=reader.finish()
+    if(f.bytes!==previous&&diskKeys.get(previous)===key)diskKeys.delete(previous)
+    diskKeys.set(f.bytes,key)
+    delete f.disk
+    delete f.size
+  }
+  delete snapshot.draftStorage
+}
+// Serialize across windows as well as successive edits. A reader must finish
+// before another window can retire its files. Copy metadata before awaiting
+// the lock so edits made during a save cannot leak into its snapshot.
+async function draft(action,value){
+  if(draftProtected&&action!=='get')throw Error('The previous draft is protected. Save a project file.')
+  const disk=window.kickfoxDiskDraft&&navigator.locks
+  const sources=value?.files.map(f=>f.bytes)
+  let snapshot
+  if(action==='put'){
+    snapshot=copy({...value,files:value.files.map(({bytes,...f})=>f)})
+    if(window.kickfoxRecovery)snapshot.recordingDraft=recordingDraft()
+    if(!disk)snapshot.files.forEach((f,i)=>{f.bytes=sources[i]})
+  }
+  if(!disk)return databaseDraft(action,snapshot)
+  return navigator.locks.request('kickfox-studio-draft',async()=>{
+    if(action==='put')await storeDraftAudio(snapshot,sources)
+    const result=await databaseDraft(action,snapshot)
+    if(action==='get'){
+      if(result?.draftStorage==='disk-1')await loadDraftAudio(result)
+    }else{
+      // Only collect after commit. A crash or a failed cleanup leaves at most
+      // unreferenced files, which the next successful save will reclaim.
+      const keys=snapshot?.files.map(f=>f.disk)||[]
+      await engine.request('draftRetain',{keys}).catch(()=>{})
+    }
+    return result
+  })
+}
+// Keep inline and chunked reads for older drafts and browser-only profiles.
+// Large IndexedDB records spill into WebView2 blob storage. A second 302 MiB
+// draft could then fail with InvalidBlob even with ample disk space.
 const assetChunk=60*1024,assetBatch=64
 const partKey=(asset,i)=>asset+'-'+String(i).padStart(5,'0')
-async function draft(action,value){
-  const localId=action==='put'&&window.kickfoxRecovery?recordingDraft():null
+async function databaseDraft(action,value){
   const db=await storage()
   return new Promise((res,rej)=>{
     const tx=db.transaction('drafts',action==='get'?'readonly':'readwrite',{durability:'strict'})
@@ -46,10 +130,20 @@ async function draft(action,value){
     let result
     tx.oncomplete=()=>res(result);tx.onabort=()=>rej(tx.error||Error('Draft transaction failed.'))
     if(action==='delete'){o.clear();return}
+    if(action==='put'&&value.draftStorage==='disk-1'){
+      // Drop legacy chunks in the same transaction as the new manifest.
+      o.clear()
+      try{o.put(value,'last')}catch{tx.abort()}
+      return
+    }
     if(action==='get'){
       const read=o.get('last')
       read.onsuccess=()=>{
         result=read.result
+        if(result?.draftStorage){
+          if(result.draftStorage!=='disk-1'||!window.kickfoxDiskDraft||!navigator.locks)tx.abort()
+          return
+        }
         // Older drafts have inline bytes. Keep reading them until the next save.
         const pending=[]
         let total=0
@@ -102,11 +196,7 @@ async function draft(action,value){
       return {...f,asset,size:bytes.byteLength}
     })
     const keys=o.getAllKeys()
-    // Local draft identity links an interrupted recording to its song. Keep
-    // it out of portable project files and the AI connection.
-    const snapshot={...value,files}
-    if(localId)snapshot.recordingDraft=localId
-    o.put(snapshot,'last')
+    o.put({...value,files},'last')
     keys.onsuccess=()=>{
       try{
         for(const key of keys.result){
@@ -307,6 +397,7 @@ async function openSnapshot(o,checkOpen){
     .map(x=>({...x,checked:x.checked===true}))
   o.passes=validPasses(o.passes)
   delete o.recordingDraft
+  delete o.draftStorage
   delete o.files
   checkOpen?.()
   install(o,files,true)
@@ -319,8 +410,9 @@ function projectMenu(){
   btn('help','keyboard','Shortcuts and setup')+'</div><p>Save a project file to move your song. For an older offline draft, hold Shift while opening Studio.</p>')
 }
 async function replaceSession(fn){
-  if(dirty&&!confirm('Replace this working draft? Save a project file first to keep it.'))return
+  if(!replaceDraft('Replace this working draft? Save a project file first to keep it.'))return
   await fn();clearTimeout(saveTimer);saveTimer=null;saveGen++
+  draftProtected=false
   try{await draft('delete')}catch{}
 }
 function field(title,key,val,number=false,attrs=''){
@@ -417,13 +509,14 @@ function place(){
     if(end(t)>1200)throw Error('Keep this preview under 20 minutes.')
     tracks.push(t);cursor=end(t);newID??=t.id
   }
-  if(fresh&&dirty&&!confirm('Replace your current draft with these files? Cancel and save a copy first to keep it.'))return
+  if(fresh&&!replaceDraft('Replace your current draft with these files? Cancel and save a copy first to keep it.'))return
   stopFile()
   const map=fresh?new Map():media
   files.forEach(m=>{map.set(m.key,m);if(!fresh)engine.buffers.set(m.key,m.buffer)})
   if(fresh){
     const [first,...rest]=tracks[0].name.split(' - ')
     install(freshSession(rest.length?rest.join(' - '):first,rest.length?first:'',tracks),map)
+    draftProtected=false
     saveSoon()
   }else{dialog.close();loop=false;range=[0,Math.max(...tracks.map(end))];commit('import audio',{...mix,tracks},newID);zoomTo(1)}
   importBatch=[]

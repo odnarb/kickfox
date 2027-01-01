@@ -310,7 +310,7 @@ $('#openFile').onchange=async e=>{
   let progress
   try{
     if(f.size>460*1024**2)throw Error('This preview supports project files up to 460 MiB.')
-    if(dirty&&!confirm('Replace this draft with the saved project?'))return
+    if(!replaceDraft('Replace this draft with the saved project?'))return
     modal('Opening project','<progress id="opening"></progress><p>Checking the project and its audio…</p>'+btn('close','','Cancel','line'))
     progress=$('#opening')
     const revision=mixRevision
@@ -318,6 +318,7 @@ $('#openFile').onchange=async e=>{
       if(!dialog.open||!progress.isConnected||revision!==mixRevision)throw Error('Opening canceled.')
     }
     await openSnapshot(await readProject(f,checkOpen),checkOpen)
+    draftProtected=false
     saveSoon();tip('Project reopened.')
   }catch(e){
     if(!progress)error(e)
@@ -338,16 +339,20 @@ async function boot(){
   $$('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
   $('#app').inert=true
   try{
-    let o;try{o=await draft('get')}catch{}
-    if(o){
-      try{
+    try{
+      const o=await draft('get')
+      if(o){
         const localId=o.recordingDraft
         await openSnapshot(o)
         if(typeof localId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(localId))
           recordingDraftIds.set(project,localId)
-      }catch(e){await demo();tip('Draft could not be opened. Try a saved project file.')}
+      }
+    }catch{draftProtected=true}
+    if(!ready)await demo()
+    if(draftProtected){
+      statusText('Previous draft protected')
+      tip('Could not open the last draft. Autosave is paused. Reopen Studio or open a saved project.')
     }
-    else await demo()
     if(window.kickfoxRecovery)try{await recoverTakes(true)}catch{tip('Could not check unfinished recordings. Retry from Project.')}
   }finally{$('#app').inert=false}
   initLink();requestAnimationFrame(animate)

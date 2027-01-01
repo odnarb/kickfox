@@ -60,7 +60,7 @@ target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices juce::juce_aud
 target_compile_definitions(juce_audio PRIVATE JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=0
     JUCE_USE_WINDOWS_MEDIA_FORMAT=0 JUCE_USE_MP3AUDIOFORMAT=0)
 target_compile_definitions(juce_audio PRIVATE JUCE_ASIO=1 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0)
-add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp TakeStore.cpp FlacExport.cpp)
+add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp TakeStore.cpp DraftStore.cpp FlacExport.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 add_executable(disk_tests DiskTests.cpp)
@@ -72,6 +72,9 @@ add_test(NAME flac_export COMMAND flac_tests)
 add_executable(take_store_tests TakeStoreTests.cpp)
 target_link_libraries(take_store_tests PRIVATE desktop_audio)
 add_test(NAME take_recovery COMMAND take_store_tests)
+add_executable(draft_store_tests DraftStoreTests.cpp)
+target_link_libraries(draft_store_tests PRIVATE desktop_audio)
+add_test(NAME draft_store COMMAND draft_store_tests)
 target_compile_definitions(transport_tests PRIVATE KICKFOX_DEVICE_TESTS=1)
 target_link_libraries(transport_tests PRIVATE desktop_audio)
 
@@ -122,6 +125,9 @@ set_tests_properties(native_package PROPERTIES TIMEOUT 130)
 add_test(NAME recording_relaunch COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/take_recovery.py" "$<TARGET_FILE:KickfoxStudio>" "$<TARGET_FILE:take_store_tests>")
 set_tests_properties(recording_relaunch PROPERTIES TIMEOUT 180)
+add_test(NAME draft_relaunch COMMAND "${Python3_EXECUTABLE}" -B
+    "${kit}/tests/disk_project.py" "$<TARGET_FILE:KickfoxStudio>" --interrupt)
+set_tests_properties(draft_relaunch PROPERTIES TIMEOUT 220)
 add_test(NAME flac_download COMMAND "${Python3_EXECUTABLE}" -B
     "${kit}/tests/flac_export.py" "$<TARGET_FILE:KickfoxStudio>")
 set_tests_properties(flac_download PROPERTIES TIMEOUT 165)

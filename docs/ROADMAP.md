@@ -75,13 +75,27 @@ The later full-project comparison ran under different conditions from the first 
 | Import, save and reopen | 653.3 MiB / 31.2 s | 670.0 MiB / 32.8 s |
 | Recover draft and export | 796.5 MiB / 13.6 s | 735.7 MiB / 9.2 s |
 
-The first save remains variable. One additional instrumented run spent 20.2 s writing the first 302 MiB draft, 1.27 s analyzing the sources and 0.17 s on the subsequent edit-only save. Keep strict transaction durability and recovery tests in place when tuning storage.
+One instrumented run spent 20.2 s writing the first 302 MiB draft, 1.27 s analyzing the sources and 0.17 s on the subsequent edit-only save. The first write was highly sensitive to storage load.
+
+**First draft save.** The [Windows draft store](../studio/native/DraftStore.cpp) now writes immutable source files in 4 MiB packets on a separate worker. Each file is flushed before a strict IndexedDB transaction publishes the edit, recording identity and source references. Web Locks serialize the operation across editor windows. Unchanged sources are reused. Cleanup runs only after commit. A failure leaves the previous draft in place.
+
+Three fresh paired runs used the same five-minute fixture and disposable offline profiles. These medians include the editor and WebView2. The first row isolates the draft write itself, excluding the debounce and portable project download. Disk load varied considerably. The old first write took 2.99–14.85 s and the new one took 0.49–0.60 s.
+
+| Five-minute project | Chunked drafts at `5337384` | Native draft files |
+| --- | ---: | ---: |
+| First draft write | 12.35 s | 0.56 s |
+| Import, save and reopen | 664.3 MiB / 22.5 s | 645.7 MiB / 10.4 s |
+| Recover draft and export | 738.9 MiB / 7.1 s | 699.8 MiB / 5.9 s |
+
+The [relaunch test](../studio/tests/draft_recovery.js) interrupts a replacement during its first file and again after the last write but before publication. Both launches must recover the previous project and recording identity. It also checks failed migration from a chunked draft, metadata edits during a save, changed bytes under the same source ID, orphan cleanup and damaged audio. The normal helper-enabled EXE separately wrote the first draft in 0.59 s and recovered all five sources after forced exit. These tests exercise application crashes. Hardware power loss remains untested.
 
 **Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Check slow-drive behavior during portable project saves and opens. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
 
 **FLAC export.** Studio uses the existing JUCE dependency at level 5 with UTF-8 title and artist tags. It decodes each complete file on the Windows worker and checks its format, frame count and per-channel checksums before download. [Desktop regression tests](../studio/tests/flac_export.py) compare the downloaded files with FFmpeg and FFprobe. Both 576,013 and 5,664,000 stereo frames matched the 24-bit WAV masters exactly.
 
-**Android follow-up.** A silent Samsung SM-G970U test on API 31 matched the 16-bit reference for the short FLAC. On the 118-second sweep the stock Android file reader submitted 1,267 packets and the decoder missed the last 3,328 frames (69 ms). Feeding all 1,383 frame-aligned packets to the same codec produced the complete reference, including the final samples. Kickfox uses Expo Audio with Media3 1.9.1. A desktop JVM check of its default FLAC extractor with Android stubs matched every packet's bytes, position and timestamp and found both tags. Verify the final seconds, seeking and credits in the actual app before recommending FLAC over WAV for phone playback.
+**Android playback.** On a Samsung SM-G970U running API 31, a temporary Kickfox build played the same 118-second Studio export at zero app volume using Expo Audio, Media3 1.9.1 and Samsung's FLAC decoder. The file hash matched the desktop export. Android AudioTrack reported all 5,664,000 frames delivered at 48 kHz on uninterrupted playback. The player displayed the expected Unicode credits and 1:58 duration. The test supplied the file directly to the import flow with Studio's artist and title filename. It skipped the system picker and did not test embedded-tag fallback or audible quality.
+
+Replay and seeks to 60 and 113 seconds worked. The last seek delivered 236,800 frames through the end, 3,200 fewer than exactly five seconds. This is consistent with starting at the next 4,096-frame boundary, about 67 ms late. Use WAV for timing-critical checks. Separately, the stock Android file reader fed the same codec 1,267 packets and missed the last 3,328 frames on uninterrupted playback. Feeding all 1,383 frame-aligned packets matched the complete 16-bit reference. Media3's extractor matched every packet and both tags in the desktop JVM check.
 
 **Meter checks.** [Sixteen deterministic cases](../studio/tests/meter_reference.test.cjs) compare integrated loudness and sample peak to fixed libebur128 1.2.6 references. Whole-buffer and streamed results agree exactly. The five intersample overload cases agree with FFmpeg within 0.06 dB, including a pair at the very end and a 20 kHz signal. These tests cover the 48 kHz editor path. The UI continues to label true peak as an estimate.
 

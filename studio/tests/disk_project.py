@@ -1,7 +1,7 @@
 """Opt-in Windows test: python studio/tests/disk_project.py path/to/Kickfox-Studio.exe
 
 Uses a disposable offline kit and WebView2 profile. Requires several GiB free.
-Terminates only the test EXE after a committed draft, then launches it again.
+Terminates only the test EXE at a checkpoint, then launches it again.
 """
 import argparse
 import os
@@ -12,13 +12,13 @@ import tempfile
 import time
 
 
-def exercise(source, folder, measure, playback):
+def exercise(source, folder, measure, playback, interrupt=False):
     if measure:
         import psutil  # Optional for measuring the entire WebView2 process tree.
     exe = folder / source.name
     shutil.copy2(source, exe)
     page = source.with_suffix(".html").read_text(encoding="utf-8")
-    check = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
+    check = Path(__file__).with_name("draft_recovery.js" if interrupt else "disk_project.js").read_text(encoding="utf-8")
     profile = folder / "WebView2"
     env = dict(os.environ, USERPROFILE=str(folder), HOME=str(folder), TEMP=str(folder),
                TMP=str(folder), LOCALAPPDATA=str(folder), APPDATA=str(folder),
@@ -26,7 +26,9 @@ def exercise(source, folder, measure, playback):
                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-gpu")
     marker = folder / "native-test.wav"  # Main.cpp redirects test downloads here.
     failure = folder / "native-test.txt"
-    for phase in ("save", "recover"):
+    phases = ("partial", "flushed", "recover", "damaged") if interrupt else ("save", "recover")
+    for phase in phases:
+        terminate = phase in ("save", "partial", "flushed")
         script = check.replace("TEST_PHASE", repr(phase)).replace("TEST_PLAYBACK", str(playback).lower())
         exe.with_suffix(".html").write_text(
             page.replace("</body>", "<script>" + script + "</script></body>"), encoding="utf-8")
@@ -49,7 +51,7 @@ def exercise(source, folder, measure, playback):
                             pass  # A renderer may exit between enumeration and sampling.
                     if time.monotonic() - start > 65:
                         raise TimeoutError(phase)
-                    if phase == "save" and marker.exists() and marker.stat().st_size == 5:
+                    if terminate and marker.exists() and marker.stat().st_size == 5:
                         if marker.read_bytes() != b"saved" or not profile.is_dir():
                             raise RuntimeError("Missing draft checkpoint or isolated profile")
                         child.kill()
@@ -57,7 +59,7 @@ def exercise(source, folder, measure, playback):
                         break
                     time.sleep(.1)
                 else:
-                    if child.returncode or phase == "save":
+                    if child.returncode or terminate:
                         reason = failure.read_text(encoding="utf-8") if failure.exists() else child.returncode
                         raise RuntimeError(f"{phase} failed: {reason}")
             finally:
@@ -69,8 +71,22 @@ def exercise(source, folder, measure, playback):
                   f"including WebView2 {tree_peak/2**20:.1f} MiB", flush=True)
         if any(folder.glob("Kickfox-render-*.tmp")):
             raise RuntimeError("Temporary audio remained after process exit")
-        if phase == "save":
+        if terminate:
             time.sleep(1)  # Let WebView2 release the profile after forced termination.
+            marker.unlink(missing_ok=True)  # WebView2 may already have removed the download.
+        if interrupt:
+            folder_audio = profile / "Kickfox-Draft-Offline"
+            expected = {"partial": 2, "flushed": 3, "recover": 1, "damaged": 0}[phase]
+            assets = list(folder_audio.glob("*.kfd"))
+            if len(assets) != expected:
+                raise RuntimeError(f"Unexpected draft files after {phase}")
+            if phase == "recover":
+                # Same name, same length, one bit of damaged PCM or compressed audio.
+                with assets[0].open("r+b") as audio:
+                    audio.seek(93)
+                    bit = audio.read(1)[0] ^ 1
+                    audio.seek(93)
+                    audio.write(bytes([bit]))
 
 
 if __name__ == "__main__":
@@ -78,10 +94,11 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--measure", action="store_true", help="Sample private memory with psutil")
     parser.add_argument("--playback", action="store_true", help="Exercise disk transport on the simulated device")
+    parser.add_argument("--interrupt", action="store_true", help="Kill Studio during two draft replacements")
     args = parser.parse_args()
     root = tempfile.TemporaryDirectory(prefix="Kickfox-disk-")
     try:
-        exercise(args.exe.resolve(strict=True), Path(root.name), args.measure, args.playback)
+        exercise(args.exe.resolve(strict=True), Path(root.name), args.measure, args.playback, args.interrupt)
     finally:
         for attempt in range(20):
             try:

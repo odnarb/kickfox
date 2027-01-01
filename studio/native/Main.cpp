@@ -211,6 +211,7 @@ private:
                 break;
             case kf::EngineBridge::audioUploaded: self->engine.finishUpload((int)w); return 0;
             case kf::EngineBridge::renderReady: self->engine.finishRender((int)w); return 0;
+            case kf::EngineBridge::draftReady: self->engine.finishDraft((int)w); return 0;
             case WM_TIMER:
                 if (w == 2) return self->fail(!self->awaitingDownload ? "Native editor self-test timed out."
                     : self->testDownload ? "Export download did not finish." : "Export did not start a download.");
@@ -232,6 +233,19 @@ private:
         controller = ctl;
         require(SUCCEEDED(ctl->get_CoreWebView2(&web)), "Cannot access the Studio editor.");
         engine.connect(environment.Get(), web.Get(), window);
+        // Use the effective WebView2 profile, including any test override. The
+        // offline editor and fixed local helper have separate IndexedDB origins.
+        // Temporary helper ports keep their existing browser-only drafts.
+        const bool offline = url.startsWith("file:");
+        const bool diskDraft = offline || url.startsWith("http://127.0.0.1:47637/");
+        if (diskDraft) {
+            ComPtr<ICoreWebView2Environment7> profile;
+            LPWSTR path = nullptr;
+            require(SUCCEEDED(environment.As(&profile)) && SUCCEEDED(profile->get_UserDataFolder(&path)) && path,
+                    "Cannot locate Studio's draft storage.");
+            engine.setDraftFolder(File(takeString(path)).getChildFile(
+                offline ? "Kickfox-Draft-Offline" : "Kickfox-Draft-Local"));
+        }
         layout();
         ctl->put_IsVisible(TRUE);
         ComPtr<ICoreWebView2Settings> settings;
@@ -378,6 +392,7 @@ private:
             "Object.defineProperty(window,'kickfoxFlac',{value:true});"+
             "Object.defineProperty(window,'kickfoxDiskPlayback',{value:true});"+
             "Object.defineProperty(window,'kickfoxRecovery',{value:true});"+
+            (diskDraft?"Object.defineProperty(window,'kickfoxDiskDraft',{value:true});":"")+
             (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
             (!smoke&&url.startsWith("http:")&&!url.startsWith("http://127.0.0.1:47637/")?
                 "Object.defineProperty(window,'kickfoxTemporaryDraft',{value:true});":"")+
