@@ -1,5 +1,6 @@
 #pragma once
 #include "Transport.h"
+#include <functional>
 #include <map>
 #include <stdexcept>
 
@@ -14,6 +15,10 @@ inline void require(bool condition, const char* error) {
 int integer(const juce::var&, int lo, int hi);
 juce::String identifier(const juce::var&);
 Session parseSession(const juce::var& request, const Sources&, bool offline);
+// Resolve the lane's buffer and return its full source length, even if the
+// buffer holds just the next page of a disk-backed export.
+using ResolveAudio = std::function<int(const juce::String&, Track&)>;
+Session resolveSession(const juce::var& request, const ResolveAudio&, bool offline);
 
 struct RenderRange {
     int firstFrame, frameCount;

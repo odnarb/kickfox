@@ -307,7 +307,7 @@ $('#openFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value=''
   if(!f)return
   try{
-    if(f.size>300*1024**2)throw Error('This preview supports project files up to 300 MB.')
+    if(f.size>460*1024**2)throw Error('This preview supports project files up to 460 MiB.')
     if(dirty&&!confirm('Replace this draft with the saved project?'))return
     const data=JSON.parse(await f.text());await openSnapshot(data);saveSoon();tip('Project reopened.')
   }catch(e){error(e)}

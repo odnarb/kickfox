@@ -54,7 +54,7 @@ def run(kind, options, body, client, watch):
                 raise ValueError()
             if not PYTHON.is_file() or not CHECKPOINT.is_file():
                 raise RuntimeError("Install the offline stem model first.")
-            if size//6 * 4 * len(names) > 192 * 1024**2:
+            if (size//6 * 4 + 44) * len(names) > 320 * 1024**2:
                 raise RuntimeError("Choose fewer stems or a shorter clip.")
             (folder / "parts.txt").write_text(",".join(names))
             args = [PYTHON,"-I",ROOT/"stems.py",folder]

@@ -3,6 +3,7 @@
 (() => {
   'use strict'
   const RATE=48000
+  const PACKET=10*RATE
   const frames=s=>Math.round(s*RATE)
   const silent={left:0,right:0,tracks:Object.create(null)}
   const fields=['id','start','in','out','fadeIn','fadeOut','gain','pan','low','mid','high','compress','space','mute','solo']
@@ -105,21 +106,27 @@
       }, 0) / RATE;
     }
 
-    wav(buffer, mono = false) {
-      const stride = mono ? 3 : 6, size = buffer.length * stride;
+    wavHeader(length, sampleRate, mono = false) {
+      const stride = mono ? 3 : 6, size = length * stride;
       // Align odd-length mono data to RIFF's word boundary. The data chunk
       // excludes the pad byte and the enclosing RIFF length includes it.
       const padded = size + (size % 2);
       if (padded > 0xffffffff - 36) throw new Error('This export is too long for a standard WAV file.');
-      const bytes = new Uint8Array(44 + padded), header = new DataView(bytes.buffer);
+      const bytes = new Uint8Array(44), header = new DataView(bytes.buffer);
       const tag = (offset, s) => { for (let i = 0; i < s.length; i++) bytes[offset+i] = s.charCodeAt(i); };
       const u16 = (i, n) => header.setUint16(i, n, true);
       const u32 = (i, n) => header.setUint32(i, n, true);
       tag(0, 'RIFF'); u32(4, padded + 36); tag(8, 'WAVEfmt '); u32(16, 16);
-      u16(20, 1); u16(22, mono ? 1 : 2); u32(24, buffer.sampleRate); u32(28, buffer.sampleRate * stride);
+      u16(20, 1); u16(22, mono ? 1 : 2); u32(24, sampleRate); u32(28, sampleRate * stride);
       u16(32, stride); u16(34, 24); tag(36, 'data'); u32(40, size);
+      return bytes;
+    }
+
+    wavPCM(buffer, mono = false) {
+      const size = buffer.length * (mono ? 3 : 6);
+      const bytes = new Uint8Array(size + size % 2);
       const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l;
-      let o = 44;
+      let o = 0;
       for (let i = 0; i < buffer.length; i++) {
         const a = clamp(Math.round(l[i] * 8388608), -8388608, 8388607);
         bytes[o++] = a; bytes[o++] = a >> 8; bytes[o++] = a >> 16;
@@ -128,7 +135,11 @@
           bytes[o++] = b; bytes[o++] = b >> 8; bytes[o++] = b >> 16;
         }
       }
-      return new Blob([bytes], {type: 'audio/wav'});
+      return new Blob([bytes]);
+    }
+
+    wav(buffer, mono = false) {
+      return new Blob([this.wavHeader(buffer.length,buffer.sampleRate,mono), this.wavPCM(buffer,mono)], {type: 'audio/wav'});
     }
 
     async upload(b){
@@ -255,6 +266,89 @@
 
     devices(){return this.request('devices')}
     device(name){return this.request('device',{name})}
+
+    // The offline worker owns its own files. Never populate the playback
+    // cache or queue a second packet while one is still being written.
+    async renderExport(input,signal,progress){
+      const mix=this.snapshot({...input,monitor:0}),total=frames(this.duration(input))
+      if(!total)throw Error('Add audio before exporting a mix.')
+      const sources=new Map()
+      let size=0
+      for(const t of mix.tracks){
+        const b=t.media
+        if(!b||b.sampleRate!==RATE||b.numberOfChannels>2)throw Error('Check the source audio before exporting.')
+        if(!sources.has(b)){
+          sources.set(b,crypto.randomUUID())
+          size+=b.length
+        }
+        t.media=sources.get(b)
+      }
+      const result=this.renderQueue.then(async()=>{
+        signal.throwIfAborted()
+        const cancel=()=>this.request('diskCancel').catch(this.report)
+        signal.addEventListener('abort',cancel,{once:true})
+        try{
+          let sent=0
+          for(const [b,key] of sources){
+            const channels=b.numberOfChannels
+            for(let pos=0;pos<b.length;pos+=PACKET){
+              signal.throwIfAborted()
+              const count=Math.min(PACKET,b.length-pos)
+              await this.request('diskAllocate',{frames:count,channels},(m,data)=>{
+                if(data.length!==channels*count)throw Error('Incorrect export block size.')
+                for(let ch=0;ch<channels;ch++)data.set(b.getChannelData(ch).subarray(pos,pos+count),ch*count)
+              })
+              signal.throwIfAborted()
+              await this.request('diskWrite',{key,total:b.length})
+              sent+=count
+              progress('Preparing temporary audio',sent/size)
+            }
+          }
+          const meter=KFMeter.stream(total),parts=[this.wavHeader(total,RATE)]
+          let done=0
+          while(done<total){
+            signal.throwIfAborted()
+            const b=await this.request('diskNext',done?{}:{mix},(m,data)=>{
+              const n=m.frames
+              if(m.channels!==2||n!==Math.min(PACKET,total-done)||data.length!==2*n)
+                throw Error('Unexpected disk render length or channel count.')
+              const block=this.ctx.createBuffer(2,n,RATE)
+              block.getChannelData(0).set(data.subarray(0,n))
+              block.getChannelData(1).set(data.subarray(n))
+              return block
+            })
+            meter.add(b)
+            parts.push(this.wavPCM(b))
+            done+=b.length
+            progress('Mixing and checking peaks',done/total)
+          }
+          signal.throwIfAborted()
+          return {stats:meter.finish(),blob:new Blob(parts,{type:'audio/wav'})}
+        }finally{
+          signal.removeEventListener('abort',cancel)
+          await this.request('diskEnd')
+        }
+      })
+      this.renderQueue=result.then(()=>{},()=>{})
+      return result
+    }
+
+    // Verify the assembled header and decode the complete payload in slices.
+    // Each decoder call sees an independent, correctly sized stereo WAV.
+    async verifyWav(blob,seconds,signal,progress){
+      const total=frames(seconds),header=this.wavHeader(total,RATE)
+      const bytes=new Uint8Array(await blob.slice(0,44).arrayBuffer())
+      if(blob.size!==44+6*total||!header.every((x,i)=>bytes[i]===x))throw Error('Invalid WAV header or length.')
+      for(let pos=0;pos<total;pos+=PACKET){
+        signal.throwIfAborted()
+        const count=Math.min(PACKET,total-pos)
+        const part=new Blob([this.wavHeader(count,RATE),blob.slice(44+6*pos,44+6*(pos+count))])
+        const b=await this.decode(await part.arrayBuffer())
+        if(b.numberOfChannels!==2||b.length!==count||b.sampleRate!==RATE)throw Error('WAV verification failed.')
+        progress('Verifying rendered audio',(pos+count)/total)
+      }
+      return {duration:total/RATE,numberOfChannels:2}
+    }
 
     async render(input,windowFrames){
       const mix=this.snapshot({...input,monitor:0})

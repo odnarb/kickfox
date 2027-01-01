@@ -8,12 +8,96 @@ function storage(){
     req.onerror=()=>reject(req.error)
   })
 }
+// The same source key can represent different audio after opening a project.
+// Cache by immutable bytes instead. Audio, deletions and the last committed
+// snapshot share one IndexedDB transaction, including on the first upgrade.
+const draftKeys=new WeakMap()
+// Large records spill into WebView2 blob storage. A second 302 MiB draft
+// could then fail with InvalidBlob even with ample disk space.
+const assetChunk=60*1024,assetBatch=64
+const partKey=(asset,i)=>asset+'-'+String(i).padStart(5,'0')
 async function draft(action,value){
   const db=await storage()
   return new Promise((res,rej)=>{
-    const tx=db.transaction('drafts',action==='get'?'readonly':'readwrite')
-    const o=tx.objectStore('drafts'),r=action==='get'?o.get('last'):action==='put'?o.put(value,'last'):o.delete('last')
-    tx.oncomplete=()=>res(r.result);tx.onabort=()=>rej(tx.error)
+    const tx=db.transaction('drafts',action==='get'?'readonly':'readwrite',{durability:'strict'})
+    const o=tx.objectStore('drafts')
+    let result
+    tx.oncomplete=()=>res(result);tx.onabort=()=>rej(tx.error||Error('Draft transaction failed.'))
+    if(action==='delete'){o.clear();return}
+    if(action==='get'){
+      const read=o.get('last')
+      read.onsuccess=()=>{
+        result=read.result
+        // Older drafts have inline bytes. Keep reading them until the next save.
+        const pending=[]
+        let total=0
+        for(const f of result?.files||[]){
+          if(f.bytes instanceof ArrayBuffer)continue
+          if(typeof f.asset!=='string'||!f.asset.startsWith('media-')||!Number.isSafeInteger(f.size)||
+             f.size<=0||(total+=f.size)>MEDIA_BUDGET){tx.abort();return}
+          f.bytes=new ArrayBuffer(f.size)
+          draftKeys.set(f.bytes,f.asset)
+          const count=Math.ceil(f.size/assetChunk)
+          for(let i=0;i<count;i+=assetBatch){
+            const end=Math.min(i+assetBatch,count)
+            const keys=IDBKeyRange.bound(partKey(f.asset,i),partKey(f.asset,end-1))
+            pending.push({keys,bytes:f.bytes,i,end})
+          }
+          delete f.size
+          delete f.asset
+        }
+        function next(){
+          if(!pending.length)return
+          const {keys,bytes,i,end}=pending.shift(),source=o.getAll(keys)
+          source.onsuccess=()=>{
+            if(source.result.length!==end-i){tx.abort();return}
+            for(let n=i;n<end;n++){
+              const data=source.result[n-i],pos=n*assetChunk
+              if(!(data instanceof ArrayBuffer)||data.byteLength!==Math.min(assetChunk,bytes.byteLength-pos)){
+                tx.abort();return
+              }
+              new Uint8Array(bytes,pos,data.byteLength).set(new Uint8Array(data))
+            }
+            next()
+          }
+        }
+        next()
+      }
+      return
+    }
+    const assets=new Map()
+    const files=value.files.map(({bytes,...f})=>{
+      if(!draftKeys.has(bytes))draftKeys.set(bytes,'media-'+id())
+      const asset=draftKeys.get(bytes)
+      for(let pos=0;pos<bytes.byteLength;pos+=assetChunk)
+        assets.set(partKey(asset,pos/assetChunk),{bytes,pos})
+      return {...f,asset,size:bytes.byteLength}
+    })
+    const keys=o.getAllKeys()
+    o.put({...value,files},'last')
+    keys.onsuccess=()=>{
+      try{
+        for(const key of keys.result){
+          if(key==='last')continue
+          if(!assets.delete(key))o.delete(key)
+        }
+        // Bound the in-flight writes and let the UI run between batches.
+        const blocks=assets.entries()
+        function write(){
+          try{
+            let last
+            for(let n=0;n<assetBatch;n++){
+              const item=blocks.next()
+              if(item.done)return
+              const [key,{bytes,pos}]=item.value
+              last=o.put(bytes.slice(pos,pos+assetChunk),key)
+            }
+            last.onsuccess=write
+          }catch{tx.abort()}
+        }
+        write()
+      }catch{tx.abort()}
+    }
   })
 }
 function serial(portable){
@@ -35,9 +119,24 @@ function cleanName(s){return String(s||'Untitled').trim().replace(/[\\\/:*?"<>|\
 function download(blob,name){
   const obj=URL.createObjectURL(blob),a=document.createElement('a');a.href=obj;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(obj),90000)
 }
+function projectBlob(){
+  // Keep schema 1 readable by other builds without constructing one huge
+  // base64 string. Multiples of three avoid padding inside a source.
+  const {files,...header}=serial(false)
+  const parts=[JSON.stringify(header).slice(0,-1),',"files":[']
+  const step=3*1024**2
+  for(const [i,{bytes,...info}] of files.entries()){
+    if(i)parts.push(',')
+    parts.push(JSON.stringify(info).slice(0,-1),',"bytes":"')
+    const source=new Uint8Array(bytes)
+    for(let n=0;n<source.length;n+=step)
+      parts.push(new Blob([base64(source.subarray(n,n+step))]))
+    parts.push('"}')
+  }
+  return new Blob([...parts,']}'],{type:'application/octet-stream'})
+}
 function saveFile(){
-  const o=serial(true)
-  download(new Blob([JSON.stringify(o)],{type:'application/octet-stream'}),cleanName(project.name)+'.kickfox')
+  download(projectBlob(),cleanName(project.name)+'.kickfox')
   dirty=false;tip('Project download requested · includes all referenced audio and versions.')
 }
 const validID=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x)
@@ -58,7 +157,7 @@ async function openSnapshot(o){
   const files=new Map();let total=0
   for(const f of o.files){
     const raw=f.bytes instanceof ArrayBuffer?f.bytes:rawData(f.bytes)
-    if(!validID(f.key)||files.has(f.key)||typeof f.name!=='string'||(total+=raw.byteLength)>192*1024**2)throw Error('Project media cannot be restored in this build.')
+    if(!validID(f.key)||files.has(f.key)||typeof f.name!=='string'||(total+=raw.byteLength)>MEDIA_BUDGET)throw Error('Project media cannot be restored in this build.')
     const buffer=await engine.decode(raw);files.set(f.key,{name:f.name,raw,buffer,stats:measure(buffer),...(f.pattern!=null?{pattern:KFInstrument.validate(f.pattern)}:{})})
   }
   validate(o.mix,files)
@@ -118,7 +217,7 @@ async function prepareImports(list){
     if(importBatch!==batch||!dialog.open)return
     $('#importProgress').textContent='Reading '+f.name+'…'
     try{
-      if(f.size>96*1024**2||f.size+total>192*1024**2)throw Error('Too large for this local session.')
+      if(f.size>96*1024**2||f.size+total>MEDIA_BUDGET)throw Error('Too large for this local session.')
       const raw=await f.arrayBuffer()
       if([...activeMedia().values(),...batch].some(m=>m.raw&&sameBytes(m.raw,raw)))throw Error('Identical audio already loaded. Duplicate the clip to reuse it.')
       const buffer=await engine.decode(raw)
@@ -226,28 +325,38 @@ async function renderFile(){
   if(mix.tracks.every(t=>t.mute||mix.tracks.some(x=>x.solo)&&!t.solo))throw Error('All tracks are silent. Check mute and solo.')
   const m=copy(mix),secs=dur(m),ctrl=exportJob=new AbortController(),active=()=>exportJob===ctrl&&!ctrl.signal.aborted
   dialog.oninput=null;engine.pause()
-  modal('Rendering '+name,'<progress></progress><p id="stage">Mixing '+fmt(secs)+' in memory…</p>'+btn('close','','Cancel export','line'))
+  modal('Rendering '+name,'<progress></progress><p id="stage">Preparing '+fmt(secs)+'…</p>'+btn('close','','Cancel export','line'))
   await new Promise(r=>setTimeout(r,45))
   if(!active())return
   try{
-    const buf=await engine.render(m)
+    const streaming=window.kickfoxDiskRender===true
+    const progress=(stage,fraction)=>{
+      if(!active())return
+      $('dialog progress').value=fraction
+      $('#stage').textContent=stage+' · '+Math.round(fraction*100)+'%'
+    }
+    const rendered=streaming?await engine.renderExport(m,ctrl.signal,progress):null
+    const buf=streaming?null:await engine.render(m)
     if(!active())return
-    const stats=KFMeter.loudness(buf)
+    const stats=rendered?.stats??KFMeter.loudness(buf)
     if(stats.peak>0.0001)throw Error('Sample peak '+dbText(stats.peak)+' exceeds full scale. Enable the master ceiling or lower the master and retry.')
     if(stats.peak< -110)throw Error('The rendered signal is silent. Check the mix before exporting.')
-    $('#stage').textContent='Checking the full song for intersample peaks…'
-    const analysis=await KFMeter.masteringAsync(buf,active,false)
-    if(!active())return
-    stats.truePeak=analysis?.truePeak??null
+    if(!streaming){
+      $('#stage').textContent='Checking the full song for intersample peaks…'
+      const analysis=await KFMeter.masteringAsync(buf,active,false)
+      if(!active())return
+      stats.truePeak=analysis?.truePeak??null
+    }
     acceptedReadings.set(mix,stats)
-    let blob=engine.wav(buf)
+    let blob=rendered?.blob??engine.wav(buf)
     if(format==='mp3'){
+      $('dialog progress').removeAttribute('value')
       $('#stage').textContent='Encoding and tagging MP3…'
       blob=await (await bridge('mp3?'+new URLSearchParams({title,artist}),{method:'POST',headers:{'Content-Type':'audio/wav'},body:blob,signal:ctrl.signal})).blob()
     }
     if(!active())return
     $('#stage').textContent='Verifying the rendered audio…'
-    const verified=await engine.decode(await blob.arrayBuffer())
+    const verified=streaming&&format==='wav'?await engine.verifyWav(blob,secs,ctrl.signal,progress):await engine.decode(await blob.arrayBuffer())
     if(Math.abs(verified.duration-secs)>(format==='mp3'?.08:.00005)||verified.numberOfChannels!==2)throw Error('Duration or channel verification failed.')
     if(!active())return
     download(blob,name)

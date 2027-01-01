@@ -31,6 +31,7 @@ if(window.kickfoxNative!==true || !window.chrome?.webview){
   throw Error(message)
 }
 const engine=new KFNativeAudio(window.chrome.webview,error)
+const MEDIA_BUDGET=320*1024**2
 let media=new Map(),project,mix,selection,range,loop=false,snap=true,zoom=1,viewStart=0,inspector='mixer',historyBack=[],historyAhead=[],reference=0,listenA=false,proposal=null,ready=false,dirty=false,drag=null
 let agentMode='quick',request='',pasteContext=null,assistantError='',api={mp3:false,models:[]},agentAbort=null
 function desktopToken(){
@@ -220,7 +221,13 @@ function measure(b){
   return {...KFMeter.bands(b),rms:rnd(db(Math.sqrt(energy/(b.length*b.numberOfChannels)))),peak:rnd(db(peak))}
 }
 function base64(bytes){let a='';for(let i=0;i<bytes.length;i+=24576)a+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));return a}
-function rawData(str){return Uint8Array.from(atob(str),x=>x.charCodeAt(0)).buffer}
+function rawData(str){
+  if(typeof str!=='string')throw Error('Invalid project audio.')
+  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(str).buffer
+  const text=atob(str),bytes=new Uint8Array(text.length)
+  for(let i=0;i<text.length;i++)bytes[i]=text.charCodeAt(i)
+  return bytes.buffer
+}
 async function demo(){
   const raw=rawData($('#music').textContent),buffer=await engine.decode(raw),stats=measure(buffer)
   const a=record('Take A','fox',stats,9,27,0,0),b=record('Take B','fox',stats,26,44,17,1)

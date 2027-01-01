@@ -47,7 +47,20 @@ Start each experiment in a separate worktree with its own build directory, test 
 | **Disk streaming** | Deep. [Tracks](../studio/native/Mixer.h) own decoded buffers and [project saves](../studio/src/sessions.js) embed media. | Compare JUCE [read-ahead](https://docs.juce.com/master/classjuce_1_1BufferingAudioReader.html) and [background writing](https://docs.juce.com/master/classjuce_1_1AudioFormatWriter_1_1ThreadedWriter.html) with today's in-memory path. Test slow disks, cancellation and recovery. |
 | **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
 
-**Start with disk streaming.** Four five-minute stereo stems at 48 kHz and 16 bits use about 220 MiB before the original, exceeding the [192 MiB project budget](../studio/src/production.js). Keep the current engine as the baseline. Record rejected projects as limits, then compare both paths on workloads both can open.
+### First results for 0.6
+
+The Windows [offline export worker](../studio/native/DiskRender.cpp) now reads 4,096 frames per lane at a time and uses one mixer for the entire render. The [editor](../studio/src/sessions.js) saves changed media separately from the draft manifest. A five-minute 48 kHz stereo original at 24 bits with four 16-bit stereo stems uses 302.1 MiB of the new 320 MiB project allowance.
+
+The [large project check](../studio/tests/disk_project.py) passed a portable save and reopen, forced exit after a committed draft, recovery and a five-minute stereo export. In one Windows run, sampled private memory across Studio and WebView2 peaked at 4.17 GiB during import, save and reopen and 1.53 GiB during recovery and export. The native host peaked at 6.9 MiB during the second phase. These figures include the test fixtures and verification copies. They measure two different workloads and do not establish a before-and-after memory saving.
+
+**Next for streaming.** Reduce WebView2's peak memory when reopening embedded audio. Prototype background prefetch for playback with seek and loop invalidation. Test disk stalls, eight-input recording, interrupted writes and recovery before relying on disk in live sessions. Keep the device callback free of file I/O.
+
+| Isolated experiment | Result | Decision |
+| --- | --- | --- |
+| `lab/loudness` | libebur128 matched all 15 defined integrated loudness values across 18 cases. Studio and FFmpeg caught an overload at 20 kHz that libebur128 missed. | Keep Studio's meter. Use the library for independent regression checks. |
+| `lab/stretch` | Signalsmith met the requested duration in 12 trials. The default time-only setting preserved test chord peaks within 0.43 cents. A combined pitch and duration change missed by 21.93 cents. | Audition time-only renders against originals before adding an offline preview. |
+| `lab/flac` | JUCE level 5 preserved every sample and saved 23% on the music fixture. Tags were missing. The Android decoder probe returned fewer samples than expected on two independent encodes. | Keep WAV as the master. Validate tags and the last seconds in the actual Android player. |
+| `lab/tracktion` | Transport, routing and project recall remain coupled to the engine. | Keep the standalone prototype isolated. No migration planned for 0.6. |
 
 ### Rules for adopting a library
 

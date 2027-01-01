@@ -29,7 +29,8 @@ void EngineBridge::reset() {
     output.close();
     cancelled = true;
     if (worker.valid()) { worker.wait(); worker = {}; }
-    input = bounce = {};
+    input = bounce = stage = {};
+    disk.reset();
     loading.clear();
     current = {};
     revision = 0;
@@ -102,7 +103,42 @@ void EngineBridge::dispatch(const var& request) {
             input = allocate(id, frames, channels);
             return transfer(input, true);
         }
-        if (op == "commit") commit(identifier(request["key"]));
+        if (op == "diskAllocate") {
+            require(!worker.valid() && !stage.buffer, "Finish the previous export block.");
+            const int frames = integer(request["frames"], 1, DiskRender::packet);
+            const int channels = integer(request["channels"], 1, 2);
+            if (!disk) {
+                disk = std::make_unique<DiskRender>();
+                cancelled = false;
+            }
+            stage = allocate(id, frames, channels);
+            return transfer(stage, true);
+        } else if (op == "diskWrite") {
+            require(disk && !worker.valid() && stage.buffer, "Unexpected export block.");
+            const auto key = identifier(request["key"]);
+            const int total = integer(request["total"], stage.frames, maxFrames);
+            bounce = {id};
+            worker = std::async(std::launch::async, [this, key, total] {
+                disk->append(key, total, stage.channels, stage.frames, stage.data);
+            });
+            return;
+        } else if (op == "diskNext") {
+            require(disk && !worker.valid() && !stage.buffer, "Export sources are unavailable.");
+            if (request.hasProperty("mix")) disk->begin(request);
+            const int frames = std::min(DiskRender::packet, disk->remaining());
+            require(frames > 0, "No remaining audio to export.");
+            bounce = allocate(id, frames, 2);
+            worker = std::async(std::launch::async, [this, frames, data = bounce.data] {
+                disk->read(data, data + frames, frames, cancelled);
+            });
+            return;
+        } else if (op == "diskCancel") {
+            if (disk) cancelled = true;
+        } else if (op == "diskEnd") {
+            require(!worker.valid(), "Wait for the export worker to finish.");
+            stage = {};
+            disk.reset();
+        } else if (op == "commit") commit(identifier(request["key"]));
         else if (op == "retain") {
             const auto* keys = request["keys"].getArray();
             require(keys && keys->size() <= 65, "Invalid recording cache.");
@@ -113,6 +149,7 @@ void EngineBridge::dispatch(const var& request) {
                 else it = sources.erase(it);
             }
         } else if (op == "render") {
+            require(!disk, "Wait for export to finish.");
             auto session = parseSession(request, sources, true);
             const auto range = parseRenderRange(request, session.end);
             return render(id, std::move(session), range);
@@ -185,8 +222,13 @@ void EngineBridge::tick() {
         if (!m.playing) current = {};
     }
     if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        try { worker.get(); transfer(bounce, false); }
+        try {
+            worker.get();
+            if (bounce.buffer) transfer(bounce, false);
+            else send(reply(bounce.id));
+        }
         catch (const std::exception& e) { send(error(bounce.id, e.what())); }
+        stage = {};
         bounce = {};
     }
 }

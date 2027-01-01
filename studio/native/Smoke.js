@@ -34,6 +34,33 @@
         check(full.length === 1680000 && full.numberOfChannels === 2 && full.sampleRate === 48000, 'Wrong render size')
         const rough = KFMeter.loudness(full)
         check(Math.abs(rough.lufs + 16.46) < .1, 'Demo loudness or monitoring gain mismatch')
+        check(window.kickfoxDiskRender, 'Disk export missing')
+        const stop = new AbortController()
+        let cancelled = false
+        try {
+            await engine.renderExport(mix, stop.signal, stage => {
+                if (stage.startsWith('Mixing')) stop.abort()
+            })
+        } catch (e) { cancelled = e.name === 'AbortError' }
+        check(cancelled, 'Disk export failed to stop between blocks')
+        const invalid = engine.ctx.createBuffer(1, 48000, 48000)
+        invalid.getChannelData(0)[0] = NaN
+        engine.buffers.set('invalid', invalid)
+        let refused = false
+        try {
+            const t = {...mix.tracks[0], media:'invalid', in:0, out:1, fadeIn:0, fadeOut:0}
+            await engine.renderExport({...mix,tracks:[t]}, new AbortController().signal, () => {})
+        } catch (e) { refused = e.message.includes('Invalid source audio') }
+        finally { engine.buffers.delete('invalid') }
+        check(refused, 'Disk export accepted invalid source PCM')
+        const signal = new AbortController().signal
+        const disk = await engine.renderExport({...mix,monitor:-12}, signal, () => {})
+        check(sameBytes(await disk.blob.arrayBuffer(), await engine.wav(full).arrayBuffer()),
+              'Disk WAV differs from reference')
+        const peakReference = await KFMeter.masteringAsync(full, () => true, false)
+        check(rough.lufs === disk.stats.lufs && rough.peak === disk.stats.peak &&
+              peakReference.truePeak === disk.stats.truePeak, 'Disk export meter mismatch')
+        await engine.verifyWav(disk.blob, 35, signal, () => {})
         const firstFrame = 17 * 48000 + 13, frameCount = 48579
         const section = await engine.render(mix, {firstFrame, frameCount})
         check(section.length === frameCount && section.numberOfChannels === 2, 'Wrong analysis range size')

@@ -33,6 +33,15 @@ juce::String identifier(const var& v) {
 }
 
 Session parseSession(const var& request, const Sources& sources, bool offline) {
+    return resolveSession(request, [&](const juce::String& key, Track& t) {
+        const auto src = sources.find(key);
+        require(src != sources.end(), "Audio is missing. Reopen the project.");
+        t.audio = src->second;
+        return t.audio->getNumSamples();
+    }, offline);
+}
+
+Session resolveSession(const var& request, const ResolveAudio& resolve, bool offline) {
     const auto& mix = request["mix"];
     const auto* tracks = mix["tracks"].getArray();
     require(tracks && tracks->size() >= 1 && tracks->size() <= 64, "Expected 1 to 64 channels.");
@@ -45,15 +54,13 @@ Session parseSession(const var& request, const Sources& sources, bool offline) {
     for (const auto& item : *tracks) {
         const auto id = identifier(item["id"]);
         require(ids.insert(id).second, "Repeated channel identifier.");
-        const auto src = sources.find(identifier(item["media"]));
-        require(src != sources.end(), "Audio is missing. Reopen the project.");
         Track t;
-        t.audio = src->second;
+        const int available = resolve(identifier(item["media"]), t);
         t.start = frames(item["start"]);
         t.offset = frames(item["in"]);
         const auto end = frames(item["out"]);
         t.length = end - t.offset;
-        require(t.length > 0 && end <= t.audio->getNumSamples() &&
+        require(t.length > 0 && end <= available &&
                 t.start + t.length <= maxFrames, "Clip timing exceeds its source or the song limit.");
         t.fadeIn = frames(item["fadeIn"]);
         t.fadeOut = frames(item["fadeOut"]);

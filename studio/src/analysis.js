@@ -15,16 +15,32 @@
   // Sum channel energies for LUFS. RMS averages over channels separately.
   function loudness(buffer) {
     check(buffer);
-    const {length, numberOfChannels} = buffer;
+    const levels = levelMeter(buffer.length, buffer.numberOfChannels);
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++)
+      levels.add(buffer.getChannelData(ch), ch, 0);
+    return levels.finish();
+  }
+
+  function levelMeter(length, numberOfChannels) {
     const hops = new Float64Array(Math.floor(length / hop));
-    let max = 0, energy = 0;
-    for (let ch = 0; ch < numberOfChannels; ch++) {
-      const samples = buffer.getChannelData(ch);
-      let a1 = 0, a2 = 0, b1 = 0, b2 = 0;
-      for (let first = 0, h = 0; first < length; first += hop, h++) {
-        let weighted = 0, plain = 0;
-        const end = Math.min(first + hop, length);
-        for (let i = first; i < end; i++) {
+    // Preserve channel-major RMS summation, including the final partial hop.
+    const stride = Math.ceil(length / hop);
+    const squares = new Float64Array(stride * numberOfChannels);
+    const states = Array.from({length:numberOfChannels}, () =>
+      ({a1:0, a2:0, b1:0, b2:0, weighted:0}));
+    let maximum = 0;
+    function add(samples, ch, offset) {
+      // Keep hot loop indices signed 32-bit in V8. Only the current chunk
+      // has this limit, the accumulated frame offset can be larger.
+      if (samples.length > 0x7fffffff) throw Error('Meter chunk is too large.');
+      let {a1,a2,b1,b2,weighted} = states[ch];
+      let max = maximum;
+      for (let i = 0, h = Math.floor(offset / hop); i < samples.length; h++) {
+        const boundary = (h+1)*hop - offset;
+        const end = Math.min(boundary, samples.length) | 0;
+        const index = ch*stride + h;
+        let plain = squares[index];
+        for (; i < end; i++) {
           const x = samples[i];
           max = Math.max(max, Math.abs(x));
           plain += x * x;
@@ -37,13 +53,27 @@
           b2 = y - 0.99007225036621 * z;
           weighted += z * z;
         }
-        energy += plain;
-        if (h < hops.length) hops[h] += weighted;
+        squares[index] = plain;
+        if (end < boundary) break;
+        hops[h] += weighted;
+        weighted = 0;
         // Prevent subnormal arithmetic in long stretches of silence.
         if (Math.abs(a1) + Math.abs(a2) + Math.abs(b1) + Math.abs(b2) < 1e-30)
           a1 = a2 = b1 = b2 = 0;
       }
+      if (!Number.isFinite(max)) throw Error('Cannot measure invalid audio samples.');
+      maximum = max;
+      states[ch] = {a1,a2,b1,b2,weighted};
     }
+    function finish() {
+      let energy = 0;
+      for (const value of squares) energy += value;
+      return gatedLevels(hops, maximum, energy, numberOfChannels * length);
+    }
+    return {add, finish};
+  }
+
+  function gatedLevels(hops, max, energy, samples) {
     // Four adjacent 100 ms hops make a 400 ms block with 75% overlap.
     // Work in power until after applying both gates to all complete blocks.
     const absolute = 10 ** ((-70 + 0.691) / 10);
@@ -66,7 +96,7 @@
     return {
       lufs: kept ? -0.691 + toDb(gated / kept) : null,
       peak: toDb(max * max),
-      rms: toDb(energy / Math.max(1, numberOfChannels * length))
+      rms: toDb(energy / Math.max(1, samples))
     };
   }
 
@@ -173,6 +203,57 @@
     return peak;
   }
 
+  const peakDb = peak => peak ? 20*Math.log10(peak) : null;
+
+  // Sequential disk renders. Keep only filter state, hop energies and the
+  // previous 31 taps per channel. Chunk boundaries are never signal edges.
+  function stream(totalFrames, channels = 2) {
+    if (!Number.isSafeInteger(totalFrames) || totalFrames < 0 || ![1,2].includes(channels))
+      throw Error('Invalid meter frame or channel count.');
+    const levels = levelMeter(totalFrames, channels);
+    const block = 4096;
+    const scratch = Array.from({length:channels}, () => new Float32Array(block+31));
+    let offset = 0, peak = 0, closed = false;
+    function add(buffer) {
+      if (closed) throw Error('Meter stream is closed.');
+      check(buffer);
+      const {length} = buffer;
+      if (buffer.numberOfChannels !== channels || !Number.isSafeInteger(length) ||
+          length < 0 || length > totalFrames - offset)
+        throw Error('Invalid meter chunk size or channel count.');
+      // A partial update (e.g. bad PCM in the second channel) is unrecoverable.
+      closed = true;
+      for (let ch = 0; ch < channels; ch++) {
+        const samples = buffer.getChannelData(ch);
+        if (!(samples instanceof Float32Array) || samples.length !== length)
+          throw Error('Invalid meter channel data.');
+        levels.add(samples, ch, offset);
+        const work = scratch[ch];
+        for (let i = 0; i < length; i += block) {
+          const n = Math.min(block, length-i);
+          work.set(samples.subarray(i,i+n), 31);
+          peak = peakBlock(work, n, peak);
+          work.copyWithin(0,n,n+31);
+        }
+      }
+      offset += length;
+      closed = false;
+    }
+    function finish() {
+      if (closed) throw Error('Meter stream is closed.');
+      if (offset !== totalFrames) throw Error('Incomplete meter stream.');
+      closed = true;
+      // As in scan(), centers run from -16 through totalFrames+14. Drain
+      // the final interpolation windows without padding the loudness input.
+      for (const work of scratch) {
+        work.fill(0,31,62);
+        peak = peakBlock(work,31,peak);
+      }
+      return {...levels.finish(), truePeak:peakDb(peak)};
+    }
+    return {add, finish};
+  }
+
   const centers = [20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,
     800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000];
 
@@ -253,7 +334,7 @@
         yield;
       }
     }
-    const truePeak = peak ? 20*Math.log10(peak) : null;
+    const truePeak = peakDb(peak);
     return includeSpectrum
       ? {truePeak,spectrum:yield* spectrum(buffer,startFrame,endFrame-startFrame)}
       : {truePeak};
@@ -282,5 +363,5 @@
     return null;
   }
 
-  window.KFMeter = Object.freeze({loudness, bands, bassFilter, mastering, masteringAsync});
+  window.KFMeter = Object.freeze({loudness, stream, bands, bassFilter, mastering, masteringAsync});
 })();

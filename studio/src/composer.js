@@ -326,7 +326,7 @@ function openComposer(create=false){
     const used=activeMedia(next)
     let bytes=raw.byteLength
     for(const [k,asset] of used)if(k!==mId)bytes+=asset.raw.byteLength
-    if(used.size>64||bytes>192*1024**2)throw Error('Reduce the pattern length or project media before adding this track.')
+    if(used.size>64||bytes>MEDIA_BUDGET)throw Error('Reduce the pattern length or project media before adding this track.')
     canEdit()
     media.set(mId,{name:name+'.wav',pattern,raw,buffer,stats})
     engine.buffers.set(mId,buffer)

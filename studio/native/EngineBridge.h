@@ -1,6 +1,7 @@
 #pragma once
 #include "Output.h"
 #include "Session.h"
+#include "DiskRender.h"
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -9,8 +10,8 @@
 namespace kf {
 using Microsoft::WRL::ComPtr;
 
-// All WebView2 interfaces are confined to the window thread. Render workers
-// receive only a snapshot and the mapped output region held by this object.
+// All WebView2 interfaces are confined to the window thread. Workers access
+// the mapped samples while this object retains the corresponding COM handles.
 class EngineBridge {
 public:
     explicit EngineBridge(bool test) : testMode(test) {}
@@ -39,7 +40,8 @@ private:
     Session current;
     Sources sources;
     juce::String loading;
-    Block input, bounce;
+    Block input, bounce, stage;
+    std::unique_ptr<DiskRender> disk;
     std::atomic<bool> cancelled {false};
     std::future<void> worker;
 };

@@ -36,7 +36,8 @@ CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFET
 
 ### Audio path
 
-- [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory. The engine holds immutable copies keyed by random identifiers. Decoding, waveforms, loudness analysis and 24-bit WAV packaging stay in the shared editor.
+- [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory. Playback and analysis use immutable copies keyed by random identifiers. Decoding, waveforms, metering and 24-bit WAV packaging stay in the editor.
+- [Windows export](native/DiskRender.cpp) stages each distinct source as 48 kHz float PCM in an exclusive temporary file. A worker reads 4,096 frames per lane at a time. The editor receives up to ten seconds per transfer, meters across block boundaries and checks every WAV block before download. The OS removes the temporary files when their handles close, including on cancellation or process exit.
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
 - Native decoded audio is limited to 1 GiB in addition to the project limits below. Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
@@ -76,7 +77,9 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Windows system menu | Alt Space |
 | Close a menu or dialog, cancel a drag, leave immersive mode or hide the assistant | Escape |
 
-The latest draft uses the local WebView2 profile when available. Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. The draft may differ between profiles, application paths and ports. Check that your download completed before replacing a draft.
+The latest draft uses the local WebView2 profile when available. Autosave reuses unchanged audio and commits new sources and the edit together. Wait for **Draft saved** before closing. Older drafts upgrade on the next save. Recovery restores the last completed save in that profile, which can differ between application paths and ports.
+
+Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. Check that the download completed before replacing a draft. Keep a portable copy before returning to an older Studio build. Older builds cannot read the incremental draft store and have lower project size limits.
 
 ## Ways to get a mix
 
@@ -122,7 +125,9 @@ The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 
 
 ## Boundaries
 
-One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per file and 192 MiB of encoded media per project. Long sessions and many stereo layers can use much more RAM after decoding. Keep source backups. Closing a render discards its result, although a native render already in progress can finish in memory.
+One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per imported file and 320 MiB of encoded media per project. Portable project files can be up to 460 MiB including base64 and metadata. Keep source backups.
+
+Budget up to 1 GiB of temporary disk space for export sources plus room for the draft and final file. The editor still decodes whole sources, reads portable JSON in memory and holds the final download as a Blob. Playback, review renders, recording and MP3 verification still need memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
 
 The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
 
@@ -140,6 +145,8 @@ These are the original Windows results for Studio 0.5 before integration with th
 ## Source and checks
 
 **Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and EXE startup with and without the helper. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
+
+**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. The shorter native tests also check cancellation, retry, meter agreement and byte equality with the original renderer.
 
 **Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 

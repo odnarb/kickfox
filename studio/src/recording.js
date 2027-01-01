@@ -16,7 +16,7 @@ function recordingPlan(text,start){
     throw Error('Choose up to eight different input numbers from 1 to 64, separated by commas.')
   const count=armed.length
   if(Math.max(mix.tracks.length,activeMedia().size)+count>64)throw Error('Keep the project within 64 tracks and sources.')
-  let bytes=192*1024**2
+  let bytes=MEDIA_BUDGET
   for(const file of activeMedia().values())bytes-=file.raw.byteLength
   // 24-bit mono WAV per track, bounded by project and native capture storage.
   const capacity=Math.floor(Math.min((1200-start)*48000,32*1024**2/count,(bytes/count-45)/3))

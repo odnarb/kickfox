@@ -370,6 +370,7 @@ private:
                 return FAILED(nav) ? fail("Cannot open Studio.", nav) : S_OK;
             });
         const auto flags=String("Object.defineProperty(window,'kickfoxNative',{value:true});")+
+            "Object.defineProperty(window,'kickfoxDiskRender',{value:true});"+
             (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
             (!smoke&&url.startsWith("http:")&&!url.startsWith("http://127.0.0.1:47637/")?
                 "Object.defineProperty(window,'kickfoxTemporaryDraft',{value:true});":"")+

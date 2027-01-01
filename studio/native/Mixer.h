@@ -27,7 +27,9 @@ public:
 
     // Overwrite both outputs and accumulate track peaks in the caller's 64 slots.
     // Loop wraps preserve filter/room state. Use a fresh instance on seek.
-    void process(float* left, float* right, int count, int position, float* peaks) noexcept;
+    // For paged exports each lane's buffer begins at this call's timeline position.
+    void process(float* left, float* right, int count, int position, float* peaks,
+                 bool paged = false) noexcept;
 
 private:
     struct Lane;

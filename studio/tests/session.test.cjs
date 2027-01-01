@@ -70,6 +70,60 @@ async function checkPosition(page, perform) {
   assert.deepEqual(await page.evaluate(() => [engine.playing, live()]), [true, [14, 21]])
 }
 
+test('Draft upgrade, incremental edits, rollback and replacement preserve the correct media', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  const results = await page.evaluate(async () => {
+    const db = await storage()
+    const original = serial(false)
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('drafts','readwrite')
+      tx.objectStore('drafts').put(original, 'last')
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+    })
+    const restored = await draft('get')
+    if (!sameBytes(original.files[0].bytes, restored.files[0].bytes)) throw Error('Old draft lost audio')
+    const put = IDBObjectStore.prototype.put
+    let writes = 0, abort = false
+    IDBObjectStore.prototype.put = function(data,key) {
+      if (key !== 'last') {
+        writes++
+        if (abort) throw Error('Simulated disk failure')
+      }
+      return put.call(this,data,key)
+    }
+    await draft('put', restored)
+    const first = writes
+    const edited = await draft('get')
+    edited.mix.master = -4
+    await draft('put', edited)
+    const second = writes
+    const replacement = new Uint8Array(5*1024**2+1)
+    replacement[replacement.length-1] = 123
+    edited.mix.master = -6
+    edited.files[0].bytes = replacement.buffer
+    abort = true
+    let failed = false
+    try { await draft('put', edited) } catch { failed = true }
+    const previous = await draft('get')
+    abort = false
+    await draft('put', edited)
+    const saved = await draft('get')
+    const count = await new Promise(resolve => {
+      const request = db.transaction('drafts').objectStore('drafts').count()
+      request.onsuccess = () => resolve(request.result)
+    })
+    await draft('delete')
+    return [first>0, second===first, failed, previous.mix.master,
+      sameBytes(previous.files[0].bytes,original.files[0].bytes), saved.mix.master,
+      sameBytes(saved.files[0].bytes,replacement.buffer), count===1+Math.ceil(replacement.length/assetChunk),
+      (await draft('get')) === undefined]
+  })
+  assert.deepEqual(results, [true,true,true,-4,true,-6,true,true,true])
+})
+
 test('Loop, A/B, fader and EQ stay on one transport and selected channel', async t => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   t.after(() => browser.close())

@@ -142,10 +142,11 @@ struct Mixer::Lane {
     }
 
     void add(float* left, float* right, float* wetL, float* wetR,
-             int count, int position, float* peaks) noexcept {
+             int count, int position, float* peaks, int pageOffset) noexcept {
         const auto& t = clip;
-        const auto* a = t.audio->getReadPointer(0, t.offset);
-        const auto* b = t.audio->getNumChannels() == 2 ? t.audio->getReadPointer(1, t.offset) : a;
+        const int offset = pageOffset < 0 ? t.offset : pageOffset;
+        const auto* a = t.audio->getReadPointer(0, offset);
+        const auto* b = t.audio->getNumChannels() == 2 ? t.audio->getReadPointer(1, offset) : a;
         float peak = 0;
         for (int n = 0; n < count; ++n) {
             const int frame = position + n - t.start;
@@ -154,8 +155,9 @@ struct Mixer::Lane {
                 float fade = 1;
                 if (frame < t.fadeIn) fade = static_cast<float>(frame) / t.fadeIn;
                 else if (frame > t.length - t.fadeOut) fade = static_cast<float>(t.length - frame) / t.fadeOut;
-                x = a[frame] * fade;
-                y = b[frame] * fade;
+                const int sample = pageOffset < 0 ? frame : n;
+                x = a[sample] * fade;
+                y = b[sample] * fade;
             }
             for (int k = 0; k < bands; ++k) {
                 x = filters[k][0].processSingleSampleRaw(x);
@@ -190,9 +192,10 @@ Mixer::Mixer(const Mix& mix)
 
 Mixer::~Mixer() = default;
 
-void Mixer::process(float* left, float* right, int count, int position, float* peaks) noexcept {
+void Mixer::process(float* left, float* right, int count, int position, float* peaks, bool paged) noexcept {
     juce::ScopedNoDenormals guard;
     float wetL[chunk], wetR[chunk];
+    const int start = position;
     while (count > 0) {
         const int size = std::min(chunk, count);
         juce::FloatVectorOperations::clear(left, size);
@@ -201,7 +204,8 @@ void Mixer::process(float* left, float* right, int count, int position, float* p
             juce::FloatVectorOperations::clear(wetL, size);
             juce::FloatVectorOperations::clear(wetR, size);
         }
-        for (auto& lane : lanes) lane.add(left, right, wetL, wetR, size, position, peaks);
+        for (auto& lane : lanes) lane.add(left, right, wetL, wetR, size, position, peaks,
+                                        paged ? position - start : -1);
         for (int i = 0; i < size; ++i) {
             if (room) room->add(wetL[i], wetR[i], left[i], right[i]);
             const float l = left[i] * master;

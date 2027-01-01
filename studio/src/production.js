@@ -176,7 +176,7 @@ function stemDialog(info){
   const parts=()=>$$('input[name=stem]:checked').map(el=>el.value)
   function budget(){
     const count=parts().length,size=count*(Math.ceil(span(track)*48000)*4+44)/1048576
-    const available=192-[...activeMedia().values()].reduce((n,m)=>n+m.raw.byteLength/1048576,0)
+    const available=MEDIA_BUDGET/1048576-[...activeMedia().values()].reduce((n,m)=>n+m.raw.byteLength/1048576,0)
     const valid=count>0&&size<=available&&Math.max(mix.tracks.length,activeMedia().size)+count<=64
     $('#capacity').textContent=size.toFixed(1)+' MB · '+available.toFixed(1)+' MB available.'+(!count?' Choose at least one part.':valid?' Separation can take several minutes.':' Select fewer parts or a shorter clip.')
     $('#processGo').disabled=!valid
@@ -272,7 +272,7 @@ function stageAudio(track,files,original,split){
       canEdit();stopFile()
       if(mix!==snapshot)throw Error('The working mix changed. Process this clip again.')
       const retained=split?activeMedia():activeMedia({...mix,tracks:mix.tracks.filter(t=>t!==track)})
-      if(retained.size+files.length>64||[...retained.values(),...files].reduce((n,m)=>n+m.raw.byteLength,0)>192*1024**2)
+      if(retained.size+files.length>64||[...retained.values(),...files].reduce((n,m)=>n+m.raw.byteLength,0)>MEDIA_BUDGET)
         throw Error('Save the project and try a shorter clip or fewer sources.')
       const next=copy(mix),ix=mix.tracks.indexOf(track)
       const added=files.map((f,i)=>{
