@@ -90,7 +90,7 @@ Import MP3, M4A, AAC, WAV or FLAC where supported. Kickfox skips identical copie
 
 ## Take a mix to Android
 
-1. In Studio, choose **Export mix**. Save a 24-bit WAV, or a smaller MP3 with [FFmpeg](studio/README.md#local-services).
+1. In Studio, choose **Export mix**. Save a 24-bit WAV, a lossless FLAC with title and artist tags, or a smaller MP3 with [FFmpeg](studio/README.md#local-services).
 2. Copy the file to your phone and select it in **Kickfox → Library → Import**.
 3. To add the song to an existing playlist, open it and choose **Edit playlist**.
 

@@ -19,10 +19,7 @@ function sourceReader(size,previous){
   return {
     append(data){
       if(bytes===previous){
-        const old=new Uint8Array(previous,pos,data.length)
-        let i=0
-        while(i<data.length&&old[i]===data[i])i++
-        if(i<data.length){
+        if(!equalBlock(previous,pos,data)){
           bytes=new ArrayBuffer(size)
           new Uint8Array(bytes).set(new Uint8Array(previous,0,pos))
         }
@@ -348,9 +345,22 @@ function phone(i){
   const item=project.exports[i]
   modal('Check in Kickfox','<h3>'+esc(item.name)+'</h3><p>Copy the file from Downloads to your phone. In Kickfox, open <b>Library → Import</b> and choose it. Identical files may be skipped.</p><p>For an existing playlist, choose <b>Edit playlist</b>, add this version and save. For a new one, create it in Library or import the audio and then restore the playlist JSON below in Settings.</p><p>Play the new version on the phone. Confirm the song, version and playlist position yourself. Studio cannot detect transfers.</p><div class="actions">'+btn('playlist','list-music','Playlist JSON','line','Download new playlist reference','data-index="'+i+'"')+btn('confirmPhone','check',item.checked?'Checked':'I listened','primary','','data-index="'+i+'"')+'</div>')
 }
+function equalBlock(bytes,offset,block){
+  // Both IndexedDB and base64 reads normally land on word boundaries.
+  // Always compare the last few bytes and support unaligned callers.
+  let i=0
+  if(!((offset|block.byteOffset)&3)){
+    const count=block.length>>>2
+    const a=new Uint32Array(bytes,offset,count),b=new Uint32Array(block.buffer,block.byteOffset,count)
+    for(let j=0;j<count;j++)if(a[j]!==b[j])return false
+    i=count*4
+  }
+  const tail=new Uint8Array(bytes,offset+i,block.length-i)
+  for(let j=0;j<tail.length;j++)if(tail[j]!==block[i+j])return false
+  return true
+}
 function sameBytes(a,b){
-  if(a.byteLength!==b.byteLength)return false
-  const u=new Uint8Array(a),v=new Uint8Array(b);for(let i=0;i<u.length;i++)if(u[i]!==v[i])return false;return true
+  return a===b||a.byteLength===b.byteLength&&equalBlock(a,0,new Uint8Array(b))
 }
 function stopFile(){if(auditionSource){auditionSource.stop();auditionSource=null}}
 async function prepareImports(list){
@@ -452,13 +462,21 @@ function exportDialog(){
   const secs=dur(mix),mp3=api.mp3&&secs<=900
   const v=project.exports.length+1
   modal('Check export','<div class="exportLayout">'+exportScope()+'<section class="exportSettings"><h3>Output file</h3><div class="two">'+field('Title','title',project.name+' (v'+v+')')+field('Artist','artist',project.artist||'Unknown artist')+'</div>'+
-  '<label>Format<select id="format"><option value="wav">WAV · stereo, 48 kHz, 24-bit · '+(secs*288000/1048576).toFixed(1)+' MB</option><option value="mp3" '+(mp3?'':'disabled')+'>MP3 · tagged, 256 kbps · '+(secs*32000/1048576).toFixed(1)+' MB</option></select></label>'+
-  (!mp3?'<p>'+(secs>900?'MP3 is limited to 15 minutes.':'MP3 needs the Studio helper and FFmpeg. Kickfox can also import WAV.')+'</p>':'')+
+  '<label>Format<select id="format"><option value="wav">WAV · stereo, 48 kHz, 24-bit · '+(secs*288000/1048576).toFixed(1)+' MB</option>'+
+  (window.kickfoxFlac&&window.kickfoxDiskRender?'<option value="flac">FLAC · lossless, 48 kHz, 24-bit</option>':'')+
+  '<option value="mp3" '+(mp3?'':'disabled')+'>MP3 · tagged, 256 kbps · '+(secs*32000/1048576).toFixed(1)+' MB</option></select></label>'+
+  '<p id="formatNote"></p>'+
   '<p id="filename"></p></section></div><div class="actions">'+btn('close','','Cancel','line')+btn('render','download','Render and download','primary')+'</div>')
-  const show=()=>$('#filename').textContent='Downloads · '+outputName()
+  const show=()=>{
+    $('#filename').textContent='Downloads · '+outputName()
+    const note=$('#formatNote')
+    note.textContent=$('#format').value==='flac'?'Same audio as the WAV master, with title and artist tags.':
+      mp3?'':secs>900?'MP3 is limited to 15 minutes.':'MP3 needs the Studio helper and FFmpeg.'
+    note.hidden=!note.textContent
+  }
   dialog.oninput=show;show()
 }
-// Kickfox splits a WAV filename at the first space-delimited dash. Keep that
+// Kickfox splits an audio filename at the first space-delimited dash. Keep that
 // separator unambiguous and use the same credits in the playlist and tags.
 function outputArtist(){return cleanName(getField('artist')).replace(/\s+[-–—]\s+/g,'–')}
 function outputName(){return outputArtist()+' - '+cleanName(getField('title'))+'.'+$('#format').value}
@@ -480,7 +498,9 @@ async function renderFile(){
       $('dialog progress').value=fraction
       $('#stage').textContent=stage+' · '+Math.round(fraction*100)+'%'
     }
-    const rendered=streaming?await engine.renderExport(m,ctrl.signal,progress):null
+    const flac=format==='flac'
+    if(flac&&(!streaming||!window.kickfoxFlac))throw Error('FLAC requires an updated Studio host.')
+    const rendered=streaming?await engine.renderExport(m,ctrl.signal,progress,flac?{title,artist}:null):null
     const buf=streaming?null:await engine.render(m)
     if(!active())return
     const stats=rendered?.stats??KFMeter.loudness(buf)
@@ -501,7 +521,8 @@ async function renderFile(){
     }
     if(!active())return
     $('#stage').textContent='Verifying the rendered audio…'
-    const verified=streaming&&format==='wav'?await engine.verifyWav(blob,secs,ctrl.signal,progress):await engine.decode(await blob.arrayBuffer())
+    const verified=flac?await engine.verifyFlac(blob,secs):
+      streaming&&format==='wav'?await engine.verifyWav(blob,secs,ctrl.signal,progress):await engine.decode(await blob.arrayBuffer())
     if(Math.abs(verified.duration-secs)>(format==='mp3'?.08:.00005)||verified.numberOfChannels!==2)throw Error('Duration or channel verification failed.')
     if(!active())return
     download(blob,name)

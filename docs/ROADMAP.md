@@ -42,7 +42,7 @@ Start each experiment in a separate worktree with its own build directory, test 
 | Experiment | How tightly coupled? | First comparison |
 | --- | --- | --- |
 | **Loudness** | Low for an independent checker. Replacing the meter also affects mastering and AI decisions. | Run [libebur128](https://github.com/jiixyj/libebur128) beside [Studio's meter](../studio/src/analysis.js) on identical PCM. Investigate disagreements against reference signals. |
-| **Lossless export** | Low at the encoder boundary. Player compatibility still needs testing. | Compare [JUCE FLAC](https://docs.juce.com/master/classjuce_1_1FlacAudioFormat.html) with the WAV master. Verify decoded sample equality, tags, seek and Android playback. |
+| **Lossless export** | Low at the encoder boundary. Player compatibility varies. | [Native FLAC](../studio/native/FlacExport.cpp) passes decoded sample and tag checks. Verify seeking and playback on the actual Android player. |
 | **Time and pitch** | Moderate for an offline render. Live stretching affects latency, automation and timeline alignment. | Audition [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) on drums, piano and sustained chords. Check transients, duration and loop seams. |
 | **Disk streaming** | Deep. [Playback](../studio/native/DiskPlayback.cpp), [recording](../studio/native/Capture.cpp) and [project saves](../studio/src/sessions.js) have different timing and retention needs. | Check slow disks, cancellation, recovery and sample accuracy against the original in-memory mixer. |
 | **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
@@ -64,13 +64,32 @@ Live playback and analysis share the exporter's immutable disk cache. A separate
 
 The [recording recovery test](../studio/tests/take_recovery.py) terminates a synthetic two-input capture and reopens Studio. Both inputs return at their original position after confirmation. Tests cover failed draft writes, duplicate prevention, grouped undo and confirmed discard. Only audio written across all inputs is recoverable. This test covers process exit. Power loss remains unverified.
 
-**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Profile the extra time spent reading packed samples and assembling portable files. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
+**Processing speed.** Source analysis now decodes 16,384 samples at a time and measures RMS, peak and the three frequency bands in one pass. The native render worker wakes the editor after each packet. The editor meters the shared samples directly before releasing them.
+
+An isolated Node comparison rotated the three implementations through the same five-minute 24-bit stereo buffer and four 16-bit stem passes, with input preparation outside the timer. Median analysis time was 2.70 s at `2437912`, 4.69 s at `c4105df` and 1.97 s with the combined pass. All measurements matched exactly.
+
+The later full-project comparison ran under different conditions from the first table. Compare columns within each table. The figures below are medians from three completed pairs. One additional control run reached the 60-second timeout and the pair was repeated.
+
+| Five-minute project | Memory pass at `c4105df` | Combined analysis and native notification |
+| --- | ---: | ---: |
+| Import, save and reopen | 653.3 MiB / 31.2 s | 670.0 MiB / 32.8 s |
+| Recover draft and export | 796.5 MiB / 13.6 s | 735.7 MiB / 9.2 s |
+
+The first save remains variable. One additional instrumented run spent 20.2 s writing the first 302 MiB draft, 1.27 s analyzing the sources and 0.17 s on the subsequent edit-only save. Keep strict transaction durability and recovery tests in place when tuning storage.
+
+**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Check slow-drive behavior during portable project saves and opens. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
+
+**FLAC export.** Studio uses the existing JUCE dependency at level 5 with UTF-8 title and artist tags. It decodes each complete file on the Windows worker and checks its format, frame count and per-channel checksums before download. [Desktop regression tests](../studio/tests/flac_export.py) compare the downloaded files with FFmpeg and FFprobe. Both 576,013 and 5,664,000 stereo frames matched the 24-bit WAV masters exactly.
+
+**Android follow-up.** A silent Samsung SM-G970U test on API 31 matched the 16-bit reference for the short FLAC. On the 118-second sweep the stock Android file reader submitted 1,267 packets and the decoder missed the last 3,328 frames (69 ms). Feeding all 1,383 frame-aligned packets to the same codec produced the complete reference, including the final samples. Kickfox uses Expo Audio with Media3 1.9.1. A desktop JVM check of its default FLAC extractor with Android stubs matched every packet's bytes, position and timestamp and found both tags. Verify the final seconds, seeking and credits in the actual app before recommending FLAC over WAV for phone playback.
+
+**Meter checks.** [Sixteen deterministic cases](../studio/tests/meter_reference.test.cjs) compare integrated loudness and sample peak to fixed libebur128 1.2.6 references. Whole-buffer and streamed results agree exactly. The five intersample overload cases agree with FFmpeg within 0.06 dB, including a pair at the very end and a 20 kHz signal. These tests cover the 48 kHz editor path. The UI continues to label true peak as an estimate.
 
 | Isolated experiment | Result | Decision |
 | --- | --- | --- |
 | `lab/loudness` | libebur128 matched all 15 defined integrated loudness values across 18 cases. Studio and FFmpeg caught an overload at 20 kHz that libebur128 missed. | Keep Studio's meter. Use the library for independent regression checks. |
 | `lab/stretch` | Signalsmith met the requested duration in 12 trials. The default time-only setting preserved test chord peaks within 0.43 cents. A combined pitch and duration change missed by 21.93 cents. | Audition time-only renders against originals before adding an offline preview. |
-| `lab/flac` | JUCE level 5 preserved every sample and saved 23% on the music fixture. Tags were missing. The Android decoder probe returned fewer samples than expected on two independent encodes. | Keep WAV as the master. Validate tags and the last seconds in the actual Android player. |
+| `lab/flac` | JUCE level 5 preserved every sample and saved 23% on the music fixture. The original experiment lacked tags and revealed Android packet issues. | Adopted for optional Windows export with tags and round-trip checks. Keep WAV as the default. |
 | `lab/tracktion` | Transport, routing and project recall remain coupled to the engine. | Keep the standalone prototype isolated. No migration planned for 0.6. |
 
 ### Rules for adopting a library

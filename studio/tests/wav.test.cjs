@@ -88,3 +88,39 @@ test('Noncanonical WAVs and other formats stay with the original decoder', async
     assert.equal(await source.decodeSource(bytes),bytes)
   }
 })
+
+test('Single-pass source statistics retain the previous crossover and sample values', async () => {
+  // Values from c4105df. Cross four analysis blocks, silence and a non-zero last frame.
+  const length=65713
+  const planes=[0,1].map(ch=>Float32Array.from({length},(_,i)=>
+    i===length-1?-.875:i>47000?0:((i*(ch+7)%1009)-504)/1024))
+  const original={length,duration:length/48000,sampleRate:48000,numberOfChannels:2,getChannelData:ch=>planes[ch]}
+  const packed=await adapter.decodeSource(await adapter.wav(original).arrayBuffer())
+  for(const source of [original,packed]){
+    const check=(a,b,expected)=>{
+      const levels=window.KFMeter.sourceLevels(source,a/48000,b/48000)
+      for(const [i,key] of ['bass','mid','treble','rms','peak'].entries())
+        assert.ok(Math.abs(levels[key]-expected[i])<1e-10,key)
+    }
+    check(0,length,[-24.731107532116624,-12.915503006227333,-24.66645153555485,.2405875398846618,.875])
+    check(1103,50003,[-23.57495798534692,-11.732010002044051,-23.492147840140994,.27563950718739383,.4921875])
+  }
+})
+
+test('FLAC transfer rejects malformed streams, missing bytes and wrong format', async () => {
+  const raw=new Uint8Array(47), h=new DataView(raw.buffer)
+  h.setUint32(0,0x664c6143)
+  h.setUint32(4,34)
+  h.setUint32(18,48000<<12|1<<9|23<<4)
+  h.setUint32(22,48000)
+  await adapter.verifyFlac(new Blob([raw]),1)
+  for(const offset of [0,7,18,20,21,25]){
+    const broken=raw.slice()
+    broken[offset]^=offset===21?16:2
+    await assert.rejects(adapter.verifyFlac(new Blob([broken]),1))
+  }
+  await assert.rejects(adapter.verifyFlac(new Blob([raw.subarray(0,42)]),1))
+  const host=Object.create(adapter)
+  host.request=async(op,args,transfer)=>op==='flacFinish'?{bytes:47}:transfer({bytes:46},new Float32Array(12))
+  await assert.rejects(host.finishFlac(new AbortController().signal,()=>{}))
+})

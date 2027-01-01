@@ -210,6 +210,7 @@ private:
                 if (self->controller) self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 break;
             case kf::EngineBridge::audioUploaded: self->engine.finishUpload((int)w); return 0;
+            case kf::EngineBridge::renderReady: self->engine.finishRender((int)w); return 0;
             case WM_TIMER:
                 if (w == 2) return self->fail(!self->awaitingDownload ? "Native editor self-test timed out."
                     : self->testDownload ? "Export download did not finish." : "Export did not start a download.");
@@ -347,8 +348,8 @@ private:
                 }
                 if (smoke && msg.hasProperty("test")) {
                     if (msg["test"].toString() != "ok") return fail(msg["test"].toString());
-                    if (windowTest) {PostQuitMessage(0);return S_OK;}
-                    if (url.startsWith("http:")) {
+                    if (windowTest && !bool(msg["download"])) {PostQuitMessage(0);return S_OK;}
+                    if (windowTest || url.startsWith("http:")) {
                         awaitingDownload = true;
                         SetTimer(window, 2, 15000, nullptr);
                         return S_OK;
@@ -374,6 +375,7 @@ private:
             });
         const auto flags=String("Object.defineProperty(window,'kickfoxNative',{value:true});")+
             "Object.defineProperty(window,'kickfoxDiskRender',{value:true});"+
+            "Object.defineProperty(window,'kickfoxFlac',{value:true});"+
             "Object.defineProperty(window,'kickfoxDiskPlayback',{value:true});"+
             "Object.defineProperty(window,'kickfoxRecovery',{value:true});"+
             (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
@@ -393,7 +395,8 @@ private:
             fail("WebView2 interrupted the download, reason " + String((int)reason));
         } else if (state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED) {
             awaitingDownload = false;
-            capture();
+            if (windowTest) PostQuitMessage(0);
+            else capture();
         }
     }
 

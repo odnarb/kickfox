@@ -140,33 +140,63 @@
   }
 
   function bands(buffer, fromSeconds = 0, toSeconds = buffer.duration) {
+    const {bass,mid,treble} = sourceLevels(buffer,fromSeconds,toSeconds);
+    return {bass,mid,treble};
+  }
+
+  // Decode each packed sample once. Reuse a small plane for both channels,
+  // preserving the filter history and accumulation order across blocks.
+  function sourceLevels(buffer, fromSeconds = 0, toSeconds = buffer.duration) {
     check(buffer);
     const clamp = n => Math.max(0, Math.min(buffer.length, Math.round(n * sampleRate)));
     const from = clamp(fromSeconds), to = clamp(toSeconds);
-    if (!(to > from)) return {bass:-120, mid:-120, treble:-120};
-    let bass = 0, mid = 0, treble = 0;
+    if (!(to > from)) return {bass:-120, mid:-120, treble:-120, rms:0, peak:0};
+    let bass = 0, mid = 0, treble = 0, energy = 0, peak = 0;
+    const plane = new Float32Array(16384);
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-      const read = channelReader(buffer, ch);
-      const filter = bassFilter();
-      let q1 = 0, q2 = 0;
+      const direct = buffer.channelReader ? null : buffer.getChannelData(ch);
+      // Keep both crossover states local in this hot loop. The low split
+      // follows bassFilter() exactly, including the silence threshold.
+      let p1 = 0, p2 = 0, q1 = 0, q2 = 0;
       // Drain both filters into zeros, without reading beyond the selected region.
-      for (let i = from; i < to + 1440; i++) {
-        const l = filter.next(i < to ? read(i) : 0);
-        bass += l * l;
-        if (filter.rest === 0 && Math.abs(q1) + Math.abs(q2) < 1e-30) {
-          q1 = q2 = 0;
-          continue;
+      for (let pos = from; pos < to + 1440; pos += plane.length) {
+        const count = Math.min(plane.length, to + 1440 - pos);
+        const real = Math.max(0, Math.min(count, to - pos));
+        if (real) {
+          if (direct) plane.set(direct.subarray(pos,pos+real));
+          else buffer.copyFromChannel(plane.subarray(0,real),ch,pos);
         }
-        const q = filter.rest - high.a1 * q1 - high.a2 * q2;
-        const m = high.lp * (q + 2*q1 + q2);
-        const h = high.hp * (q - 2*q1 + q2);
-        q2 = q1; q1 = q;
-        mid += m * m;
-        treble += h * h;
+        if (real < count) plane.fill(0,real,count);
+        for (let i = 0; i < count; i++) {
+          const x = plane[i];
+          energy += x*x;
+          peak = Math.max(peak,Math.abs(x));
+          let l, rest;
+          if (x === 0 && Math.abs(p1) + Math.abs(p2) < 1e-30) {
+            p1 = p2 = l = rest = 0;
+          } else {
+            const p = x - low.a1 * p1 - low.a2 * p2;
+            l = low.lp * (p + 2*p1 + p2);
+            rest = low.hp * (p - 2*p1 + p2);
+            p2 = p1; p1 = p;
+          }
+          bass += l * l;
+          if (rest === 0 && Math.abs(q1) + Math.abs(q2) < 1e-30) {
+            q1 = q2 = 0;
+            continue;
+          }
+          const q = rest - high.a1 * q1 - high.a2 * q2;
+          const m = high.lp * (q + 2*q1 + q2);
+          const h = high.hp * (q - 2*q1 + q2);
+          q2 = q1; q1 = q;
+          mid += m * m;
+          treble += h * h;
+        }
       }
     }
     const n = buffer.numberOfChannels * (to - from);
-    return {bass:toDb(bass / n), mid:toDb(mid / n), treble:toDb(treble / n)};
+    return {bass:toDb(bass / n), mid:toDb(mid / n), treble:toDb(treble / n),
+      rms:Math.sqrt(energy/n), peak};
   }
 
   // Estimate peaks at 4× the sample rate, including the original samples.
@@ -371,5 +401,5 @@
     return null;
   }
 
-  window.KFMeter = Object.freeze({channelReader, loudness, stream, bands, bassFilter, mastering, masteringAsync});
+  window.KFMeter = Object.freeze({channelReader, sourceLevels, loudness, stream, bands, bassFilter, mastering, masteringAsync});
 })();

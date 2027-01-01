@@ -23,6 +23,9 @@
        u32(24)!==RATE||u32(28)!==RATE*stride||u16(32)!==stride||
        h.getUint32(36)!==0x64617461||!size||size%stride||44+size+size%2!==bytes.byteLength)return
     const length=size/stride,pcm=new Uint8Array(bytes,44,size)
+    // Bulk reads are on the import, analysis and native upload paths. Keep
+    // format selection and sample decoding outside the per-sample callback.
+    const words=width===2?new Int16Array(bytes,44,size/2):null
     function channelReader(ch){
       if(!Number.isInteger(ch)||ch<0||ch>=channels)throw new RangeError('Invalid audio channel.')
       const start=ch*width
@@ -36,8 +39,15 @@
       }
     }
     function copyFromChannel(dest,ch,first=0){
-      const read=channelReader(ch),count=Math.min(dest.length,length-first)
-      for(let i=0;i<count;i++)dest[i]=read(first+i)
+      if(!Number.isInteger(ch)||ch<0||ch>=channels||!Number.isInteger(first)||first<0)
+        throw new RangeError('Invalid audio channel or offset.')
+      const count=Math.min(dest.length,length-first)
+      if(words){
+        for(let i=0,p=first*channels+ch;i<count;i++,p+=channels)dest[i]=words[p]/32768
+      }else{
+        for(let i=0,p=first*stride+ch*3;i<count;i++,p+=stride)
+          dest[i]=(pcm[p]<<8|pcm[p+1]<<16|pcm[p+2]<<24)/2**31
+      }
     }
     return {
       sampleRate:RATE,numberOfChannels:channels,length,duration:length/RATE,
@@ -340,24 +350,29 @@
     device(name){return this.request('device',{name})}
 
     // Reuse immutable cached sources for playback, analysis and export.
-    async renderExport(input,signal,progress){
+    async renderExport(input,signal,progress,flac=null){
       const mix=this.snapshot({...input,monitor:0}),total=frames(this.duration(input))
       if(!total)throw Error('Add audio before exporting a mix.')
+      if(flac&&!window.kickfoxFlac)throw Error('Reopen Studio with the FLAC-capable native host.')
       const result=this.renderQueue.then(async()=>{
         signal.throwIfAborted()
         const cancel=()=>this.request('diskCancel').catch(this.report)
         signal.addEventListener('abort',cancel,{once:true})
         try{
-          const meter=KFMeter.stream(total),parts=[this.wavHeader(total,RATE)]
+          const meter=KFMeter.stream(total),parts=flac?null:[this.wavHeader(total,RATE)]
           let done=0
-          const next=()=>this.request('diskNext',done?{}:{mix},(m,data)=>{
+          const next=()=>this.request('diskNext',done?{}:flac?{mix,flac}:{mix},(m,data)=>{
               const n=m.frames
               if(m.channels!==2||n!==Math.min(PACKET,total-done)||data.length!==2*n)
                 throw Error('Unexpected disk render length or channel count.')
-              const block=this.ctx.createBuffer(2,n,RATE)
-              block.getChannelData(0).set(data.subarray(0,n))
-              block.getChannelData(1).set(data.subarray(n))
-              return block
+              // Meter and pack while this read-only shared buffer is valid.
+              // No AudioBuffer or whole packet copy survives the callback.
+              signal.throwIfAborted()
+              const block={length:n,sampleRate:RATE,numberOfChannels:2,
+                getChannelData:ch=>data.subarray(ch*n,(ch+1)*n)}
+              meter.add(block)
+              if(parts)parts.push(this.wavPCM(block))
+              return n
           })
           // Post the first request before the cache can be pruned. Once
           // native has the snapshot it owns the files for the whole job.
@@ -375,16 +390,16 @@
             return {output:next()}
           })
           while(done<total){
-            const b=await (done?next():first.output)
+            const count=await (done?next():first.output)
             signal.throwIfAborted()
-            meter.add(b)
-            parts.push(this.wavPCM(b))
-            done+=b.length
+            done+=count
             progress('Mixing and checking peaks',done/total)
             signal.throwIfAborted()
           }
           signal.throwIfAborted()
-          return {stats:meter.finish(),blob:new Blob(parts,{type:'audio/wav'})}
+          const stats=meter.finish()
+          const blob=flac?await this.finishFlac(signal,progress):new Blob(parts,{type:'audio/wav'})
+          return {stats,blob}
         }finally{
           signal.removeEventListener('abort',cancel)
           await this.request('diskEnd')
@@ -392,6 +407,47 @@
       })
       this.renderQueue=result.then(()=>{},()=>{})
       return result
+    }
+
+    async finishFlac(signal,progress){
+      progress('Checking every FLAC sample',0)
+      const {bytes}=await this.request('flacFinish')
+      signal.throwIfAborted()
+      if(!Number.isSafeInteger(bytes)||bytes<42)throw Error('Invalid FLAC length.')
+      // Native has decoded both channels and checked the master against
+      // the encoded file. Copy only the valid bytes before releasing each
+      // shared buffer. The final 32-bit word may include padding.
+      let offset=0
+      const pull=async controller=>{
+        signal.throwIfAborted()
+        const packet=await this.request('flacRead',{offset},(m,data)=>{
+          const count=Math.min(1024*1024,bytes-offset)
+          if(m.bytes!==count||data.byteLength!==Math.ceil(count/4)*4)
+            throw Error('Unexpected FLAC packet size.')
+          return new Uint8Array(data.buffer,0,count).slice()
+        })
+        signal.throwIfAborted()
+        controller.enqueue(packet)
+        offset+=packet.length
+        progress('Preparing FLAC download',offset/bytes)
+        if(offset===bytes)controller.close()
+      }
+      const blob=await new Response(new ReadableStream({pull}),{headers:{'Content-Type':'audio/flac'}}).blob()
+      if(blob.size!==bytes)throw Error('Incomplete FLAC download.')
+      return blob
+    }
+
+    // Validate the transferred STREAMINFO independently of the native
+    // round trip. Avoid decoding a full-length second copy in WebView2.
+    async verifyFlac(blob,seconds){
+      const info=new DataView(await blob.slice(0,42).arrayBuffer())
+      if(blob.size<=42||info.getUint32(0)!==0x664c6143||(info.getUint32(4)&0x7fffffff)!==34)
+        throw Error('Invalid FLAC header.')
+      const format=info.getUint32(18)
+      const count=(format&15)*2**32+info.getUint32(22)
+      if((format>>>12)!==RATE||((format>>>9)&7)!==1||((format>>>4)&31)!==23||count!==frames(seconds))
+        throw Error('FLAC sample rate, channel count, bit depth or duration failed verification.')
+      return {duration:count/RATE,numberOfChannels:2}
     }
 
     // Verify the assembled header and decode the complete payload in slices.

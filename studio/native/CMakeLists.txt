@@ -56,14 +56,19 @@ FetchContent_Declare(webview2
     URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3485.44/microsoft.web.webview2.1.0.3485.44.nupkg
     URL_HASH SHA256=bc09150b179246ac90189649b13be8e6b11b3ac200e817e18df106e1f3cf489e)
 FetchContent_MakeAvailable(webview2)
-target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
+target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices juce::juce_audio_formats)
+target_compile_definitions(juce_audio PRIVATE JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=0
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0 JUCE_USE_MP3AUDIOFORMAT=0)
 target_compile_definitions(juce_audio PRIVATE JUCE_ASIO=1 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0)
-add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp TakeStore.cpp)
+add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp TakeStore.cpp FlacExport.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 add_executable(disk_tests DiskTests.cpp)
 target_link_libraries(disk_tests PRIVATE desktop_audio)
 add_test(NAME disk_export COMMAND disk_tests)
+add_executable(flac_tests FlacTests.cpp)
+target_link_libraries(flac_tests PRIVATE desktop_audio)
+add_test(NAME flac_export COMMAND flac_tests)
 add_executable(take_store_tests TakeStoreTests.cpp)
 target_link_libraries(take_store_tests PRIVATE desktop_audio)
 add_test(NAME take_recovery COMMAND take_store_tests)
@@ -117,6 +122,9 @@ set_tests_properties(native_package PROPERTIES TIMEOUT 130)
 add_test(NAME recording_relaunch COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/take_recovery.py" "$<TARGET_FILE:KickfoxStudio>" "$<TARGET_FILE:take_store_tests>")
 set_tests_properties(recording_relaunch PROPERTIES TIMEOUT 180)
+add_test(NAME flac_download COMMAND "${Python3_EXECUTABLE}" -B
+    "${kit}/tests/flac_export.py" "$<TARGET_FILE:KickfoxStudio>")
+set_tests_properties(flac_download PROPERTIES TIMEOUT 165)
 
 install(TARGETS KickfoxStudio KickfoxEffects RUNTIME DESTINATION . COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION . RENAME ASIO-LICENSE.txt COMPONENT Studio)
@@ -128,6 +136,8 @@ install(FILES "${kit}/check_codex.py" ${helper_files}
     DESTINATION . COMPONENT Studio)
 install(FILES "${kit}/src/tools.json" DESTINATION src COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/LICENSE.md" DESTINATION . RENAME JUCE-LICENSE.md COMPONENT Studio)
+install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_formats/codecs/flac/Flac Licence.txt"
+    DESTINATION . RENAME FLAC-LICENSE.txt COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME WebView2-LICENSE.txt COMPONENT Studio)
 install(FILES "${webview2_SOURCE_DIR}/NOTICE.txt" DESTINATION . RENAME WebView2-NOTICE.txt COMPONENT Studio)
 # An in-place upgrade leaves files that were installed by older builds.

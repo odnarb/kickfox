@@ -39,6 +39,7 @@ CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFET
 - [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory, up to ten seconds per packet. The first playback, analysis or export stages each source in an exclusive temporary file. Later jobs share the same immutable 48 kHz float data. Windows removes files after the last user releases them or the process exits.
 - [Live playback](native/DiskPlayback.cpp) reads ahead on a background thread. Each lane has eight 4,096-frame pages plus four reserved for loop starts and outgoing seek fades. The device callback only copies available samples and runs the mixer. If the reader falls behind, playback waits at the missing frame and resumes with a fade. A read failure stops playback.
 - [Windows export](native/DiskRender.cpp) reads 4,096 frames per lane at a time. The editor receives up to ten seconds per transfer, meters across block boundaries and checks every WAV block before download.
+- [FLAC export](native/FlacExport.cpp) encodes the same 24-bit samples at JUCE compression level 5. Studio adds UTF-8 title and artist tags, then decodes the temporary file and compares the length and both channel checksums. The editor receives verified data in packets of up to 1 MiB. Leave room on the temporary drive for a second copy during download.
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
 - [Recording](native/Capture.cpp) uses a two-second queue per input and a separate disk writer. Eight inputs use about 2.93 MiB for the sample queue. The [Windows recording store](native/TakeStore.cpp) tracks the original input numbers and start frame. After stop or recovery, one-second packets become mono 24-bit WAVs. The store keeps the audio until the draft transaction commits or the user discards the take.
@@ -112,7 +113,7 @@ The EXE starts an isolated copy of the helper on `127.0.0.1:47637` or a free por
 The optional [local stem model](PRODUCTION.md#optional-model-setup) uses a separate environment for its machine learning dependencies. A local build under `builds/Kickfox-Studio` can use the source checkout's existing model.
 
 - For direct local AI, start Ollama with an installed compatible local text model on 127.0.0.1 port 11434 before opening the helper. Refresh Studio after saving if no model appears.
-- For MP3, put an FFmpeg build with libmp3lame on PATH. WAV export works offline without FFmpeg.
+- For MP3, put an FFmpeg build with libmp3lame on PATH. WAV and FLAC export work offline without FFmpeg.
 - The mix assistant sends measurements and control values. Stem separation passes audio to a local model only when you choose that tool. FFmpeg receives WAV bytes locally when you request MP3.
 
 ## Check the master
@@ -125,7 +126,13 @@ The true-peak meter estimates intersample peaks at four times the 48 kHz sample 
 
 **Export mix** opens a check of the current version, full duration, audible tracks, solo and mute counts, master gain and any pending proposal. The playback loop, monitor matching and unapproved edits are excluded. Finish an active audition before exporting. Studio renders the entire working song. It reports integrated loudness, sample peak and estimated true peak on the rendered master before encoding. It checks stereo decoding and duration before requesting a download through WebView2. Use the suggested revision suffix or choose a new one. The app checks its own history. WebView2 handles disk name conflicts and final placement.
 
-The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 kbps and may include encoder padding. Use WAV for exact timing. Copy the file to Android yourself. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.
+| Format | When to choose it |
+| --- | --- |
+| WAV | Default stereo master at 48 kHz, 24-bit PCM. Use it when exact playback timing across devices matters. |
+| FLAC | Lossless stereo at 48 kHz, 24 bits with title and artist tags. Compression varies with the material. Check the ending on the target device. The [Android test](../docs/ROADMAP.md#first-results-for-06) found a short tail on one system decoder path. |
+| MP3 | Tagged 256 kbps listening copy. Requires FFmpeg and may include encoder padding. |
+
+Copy the file to Android. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.
 
 ## Boundaries
 
@@ -149,6 +156,12 @@ These are the original Windows results for Studio 0.5 before integration with th
 ## Source and checks
 
 **Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and EXE startup with and without the helper. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
+
+**Lossless export** — The native build runs [a desktop download test](tests/flac_export.py) for WAV and FLAC using identical synthetic stereo audio. Install FFmpeg and FFprobe to enable independent checks of every 24-bit sample, the final frame and Unicode credits. Without them the test checks the native verification result, header, tags and download.
+
+To recreate the 118-second Android test file, run `python studio/tests/flac_export.py builds/Kickfox-Studio/Kickfox-Studio.exe --long --output test.flac`. Choose an unused file name. This checks the Windows downloads and leaves a synthetic test file on the PC.
+
+**Meter calibration** — Run `node --test studio/tests/meter_reference.test.cjs` to check integrated LUFS and sample peak against fixed libebur128 references. The suite also checks true peaks against known crests and, when available, live FFmpeg readings. It includes silence, gating thresholds and intersample overloads at chunk boundaries. Formal compliance testing remains separate.
 
 **Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. The shorter native tests also check cancellation, retry, meter agreement and byte equality with the original renderer.
 

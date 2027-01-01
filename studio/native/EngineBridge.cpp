@@ -6,6 +6,15 @@ namespace kf {
 using namespace juce;
 
 namespace {
+// Wake the window thread even if the worker throws. Only the window
+// thread may reply to WebView2. The meter timer also checks for completion.
+struct Notify {
+    HWND hwnd;
+    UINT message;
+    int id;
+    ~Notify() { PostMessageW(hwnd, message, id, 0); }
+};
+
 var reply(int id, bool ok = true) {
     var v(new DynamicObject);
     v.getDynamicObject()->setProperty("id", id);
@@ -35,6 +44,8 @@ void EngineBridge::reset() {
     playback.clear();
     writing.reset();
     disk.reset();
+    flac.reset();
+    flacBytes = 0;
     loading.clear();
     current = {};
     revision = 0;
@@ -59,6 +70,7 @@ void EngineBridge::transfer(const Block& block, bool write) {
     auto metadata = reply(block.id);
     metadata.getDynamicObject()->setProperty("frames", block.frames);
     metadata.getDynamicObject()->setProperty("channels", block.channels);
+    if (block.encodedBytes) metadata.getDynamicObject()->setProperty("bytes", block.encodedBytes);
     const auto permission = write ? COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE
                                   : COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY;
     require(SUCCEEDED(web->PostSharedBufferToScript(block.buffer.Get(), permission,
@@ -75,13 +87,7 @@ void EngineBridge::commit(int id, const var& request) {
             "Playback storage is full. Use shorter audio or fewer sources.");
     uploadId = id;
     upload = std::async(std::launch::async, [this, id, total] {
-        // Wake the message thread after each packet, independent of the
-        // 33 ms meter timer. Only the message thread touches WebView2.
-        struct Notify {
-            HWND hwnd;
-            int id;
-            ~Notify() { PostMessageW(hwnd, EngineBridge::audioUploaded, id, 0); }
-        } notify {window, id};
+        Notify notify {window, audioUploaded, id};
         if (!writing) writing = std::make_shared<DiskSource>(total, input.channels);
         require(writing->length == total && writing->channels == input.channels,
                 "Inconsistent playback source.");
@@ -108,14 +114,37 @@ void EngineBridge::finishUpload(int id) {
 
 void EngineBridge::render(int id, const var& request) {
     require(!worker.valid() && !disk, "Wait for the current render to finish.");
-    auto job = std::make_unique<DiskRender>(sources);
+    auto job = std::make_shared<DiskRender>(sources);
     job->begin(request);
     const auto range = parseRenderRange(request, job->remaining());
     bounce = allocate(id, range.frameCount, 2);
     cancelled = false;
-    worker = std::async(std::launch::async, [this, range, job = std::move(job), data = bounce.data] {
+    renderAsync([this, range, job, data = bounce.data] {
         job->window(range, data, cancelled);
     });
+}
+
+// Send the next packet as soon as the worker finishes. Waiting for the
+// meter timer here would add up to 33 ms per render or file-transfer block.
+void EngineBridge::renderAsync(std::function<void()> task) {
+    worker = std::async(std::launch::async, [this, id = bounce.id, job = std::move(task)] {
+        Notify notify {window, renderReady, id};
+        job();
+    });
+}
+
+void EngineBridge::finishRender(int id) {
+    if (!worker.valid() || id != bounce.id) return;
+    try {
+        worker.get();
+        if (bounce.buffer) transfer(bounce, false);
+        else {
+            auto result = reply(id);
+            result.getDynamicObject()->setProperty("bytes", flacBytes);
+            send(result);
+        }
+    } catch (const std::exception& e) { send(error(id, e.what())); }
+    bounce = {};
 }
 
 void EngineBridge::dispatch(const var& request) {
@@ -142,6 +171,9 @@ void EngineBridge::dispatch(const var& request) {
             writing.reset();
         } else if (op == "diskNext") {
             require(!worker.valid(), "Wait for the current render.");
+            const auto tags = request["flac"];
+            require(!request.hasProperty("flac") || (request.hasProperty("mix") && tags.isObject()
+                    && tags["title"].isString() && tags["artist"].isString()), "Invalid FLAC credits.");
             if (request.hasProperty("mix")) {
                 require(!disk, "An export is already active.");
                 disk = std::make_unique<DiskRender>(sources);
@@ -152,8 +184,27 @@ void EngineBridge::dispatch(const var& request) {
             const int frames = std::min(DiskRender::packet, disk->remaining());
             require(frames > 0, "No remaining audio to export.");
             bounce = allocate(id, frames, 2);
-            worker = std::async(std::launch::async, [this, frames, data = bounce.data] {
+            renderAsync([this, frames, tags, data = bounce.data] {
+                if (tags.isObject())
+                    flac = std::make_unique<FlacExport>(disk->remaining(), tags["title"].toString(), tags["artist"].toString());
                 disk->read(data, data + frames, frames, cancelled);
+                if (flac) flac->append(data, data + frames, frames, cancelled);
+            });
+            return;
+        } else if (op == "flacFinish") {
+            require(!worker.valid() && disk && flac && !flacBytes && !disk->remaining(), "Incomplete FLAC export.");
+            bounce = {id};
+            renderAsync([this] { flacBytes = flac->finish(cancelled); });
+            return;
+        } else if (op == "flacRead") {
+            require(!worker.valid() && flac && flacBytes && !cancelled, "No verified FLAC export.");
+            const int offset = integer(request["offset"], 0, flacBytes - 1);
+            const int bytes = std::min(1024 * 1024, flacBytes - offset);
+            bounce = allocate(id, (bytes + 3) / 4, 1);
+            bounce.encodedBytes = bytes;
+            renderAsync([this, offset, bytes, data = bounce.data] {
+                if (bytes % 4) data[bytes / 4] = 0; // Last shared word may have padding.
+                flac->read(offset, data, bytes);
             });
             return;
         } else if (op == "diskCancel") {
@@ -161,6 +212,8 @@ void EngineBridge::dispatch(const var& request) {
         } else if (op == "diskEnd") {
             require(!worker.valid(), "Wait for the export worker to finish.");
             disk.reset();
+            flac.reset();
+            flacBytes = 0;
         } else if (op == "retain") {
             const auto* keys = request["keys"].getArray();
             require(keys && keys->size() <= 65, "Invalid recording cache.");
@@ -246,13 +299,7 @@ void EngineBridge::tick() {
         if (!m.playing) current = {};
     }
     if (!current.end) playback.clear();
-    if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        try {
-            worker.get();
-            transfer(bounce, false);
-        }
-        catch (const std::exception& e) { send(error(bounce.id, e.what())); }
-        bounce = {};
-    }
+    if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        finishRender(bounce.id);
 }
 }

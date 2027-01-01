@@ -2,9 +2,11 @@
 #include "Output.h"
 #include "Session.h"
 #include "DiskPlayback.h"
+#include "FlacExport.h"
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
+#include <functional>
 #include <future>
 
 namespace kf {
@@ -16,9 +18,11 @@ class EngineBridge {
 public:
     explicit EngineBridge(bool test) : testMode(test) {}
     static constexpr UINT audioUploaded = WM_APP + 95;
+    static constexpr UINT renderReady = WM_APP + 96;
     void connect(ICoreWebView2Environment* env, ICoreWebView2* view, HWND);
     void setTakeFolder(const juce::File& folder) { output.setTakeFolder(folder); }
     void finishUpload(int id);
+    void finishRender(int id);
     void reset();
     void dispatch(const juce::var&);
     void tick();
@@ -27,12 +31,14 @@ private:
         int id = 0, frames = 0, channels = 0;
         ComPtr<ICoreWebView2SharedBuffer> buffer;
         float* data = nullptr;
+        int encodedBytes = 0;
     };
     Block allocate(int id, int frames, int channels);
     void transfer(const Block&, bool writable);
     void send(const juce::var&);
     void commit(int id, const juce::var&);
     void render(int id, const juce::var&);
+    void renderAsync(std::function<void()>);
 
     bool testMode;
     HWND window = nullptr;
@@ -50,6 +56,8 @@ private:
     juce::String loading;
     Block input, bounce;
     std::unique_ptr<DiskRender> disk;
+    std::unique_ptr<FlacExport> flac;
+    int flacBytes = 0;
     std::atomic<bool> cancelled {false};
     std::future<void> worker;
 };
