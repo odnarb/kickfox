@@ -220,7 +220,12 @@ function measure(b){
   for(let k=0;k<b.numberOfChannels;k++){let a=b.getChannelData(k);for(let i=0;i<a.length;i++){const v=a[i];energy+=v*v;peak=Math.max(peak,Math.abs(v))}}
   return {...KFMeter.bands(b),rms:rnd(db(Math.sqrt(energy/(b.length*b.numberOfChannels)))),peak:rnd(db(peak))}
 }
-function base64(bytes){let a='';for(let i=0;i<bytes.length;i+=24576)a+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));return a}
+function base64(bytes){
+  if(bytes.toBase64)return bytes.toBase64()
+  let a=''
+  for(let i=0;i<bytes.length;i+=24576)a+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)))
+  return a
+}
 function rawData(str){
   if(typeof str!=='string')throw Error('Invalid project audio.')
   if(Uint8Array.fromBase64)return Uint8Array.fromBase64(str).buffer

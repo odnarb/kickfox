@@ -37,6 +37,8 @@ bool Transport::poll(Meter& out) {
         else {
             out.frame = m.frame;
             out.playing = m.playing;
+            out.buffering = m.buffering;
+            out.failed = m.failed;
             out.left = std::max(out.left, m.left);
             out.right = std::max(out.right, m.right);
             for (size_t i = 0; i < out.peaks.size(); ++i)
@@ -49,9 +51,18 @@ bool Transport::poll(Meter& out) {
 
 bool Transport::Voice::read(float* l, float* r, int count, float* peaks) noexcept {
     const int stop = b > a ? b : end;
-    while (count > 0 && frame < stop) {
-        const int n = std::min(count, stop - frame);
-        mixer.process(l, r, n, frame, peaks);
+    buffering = false;
+    while (count > 0 && frame < stop && !failed) {
+        int n = std::min(count, stop - frame);
+        if (pages) {
+            n = pages->prepare(frame, n, peaks != nullptr);
+            if (n <= 0) {
+                failed = n < 0;
+                buffering = !failed;
+                break;
+            }
+        }
+        mixer.process(l, r, n, frame, peaks, pages != nullptr);
         frame += n;
         if (b > a && frame == b) frame = a;
         l += n;
@@ -60,7 +71,7 @@ bool Transport::Voice::read(float* l, float* r, int count, float* peaks) noexcep
     }
     std::fill_n(l, count, 0.f);
     std::fill_n(r, count, 0.f);
-    return frame < stop;
+    return !failed && frame < stop;
 }
 
 void Transport::pull(float* l, float* r, int count) noexcept {
@@ -85,6 +96,8 @@ void Transport::pull(float* l, float* r, int count) noexcept {
     meter.revision = active->revision;
     meter.playing = active->read(l, r, count, meter.peaks.data());
     meter.frame = active->frame;
+    meter.buffering = active->buffering;
+    meter.failed = active->failed;
     if (remaining > 0) {
         const int length = std::min(count, remaining);
         float oldL[ramp] {}, oldR[ramp] {};
@@ -99,6 +112,7 @@ void Transport::pull(float* l, float* r, int count) noexcept {
             fading = nullptr;
         }
     }
+    if (meter.buffering) remaining = ramp;
     for (int i = 0; i < count; ++i) {
         meter.left = std::max(meter.left, std::abs(l[i]));
         meter.right = std::max(meter.right, std::abs(r[i]));

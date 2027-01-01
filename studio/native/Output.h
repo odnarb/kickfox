@@ -7,7 +7,8 @@ namespace kf {
 class Output final : private juce::AudioIODeviceCallback,
                      private juce::AudioIODeviceType::Listener {
 public:
-    explicit Output(Transport& t) : transport(t) {}
+    explicit Output(Transport& t, Capture::OpenChannel openChannel = Capture::temporaryChannel)
+        : transport(t), openChannel(openChannel) {}
     ~Output() override { close(); }
     juce::StringArray names();
     juce::String selected;
@@ -17,7 +18,7 @@ public:
     void close();
     bool failed() const { return interrupted.load() && !capture; }
     void command(const juce::var&, juce::DynamicObject&, bool test);
-    std::unique_ptr<juce::AudioBuffer<float>> stopRecording();
+    void readRecording(int channel, int offset, float* target, int count);
 private:
     void start(const juce::BigInteger& inputs);
     void stopDevice();
@@ -30,6 +31,7 @@ private:
     void audioDeviceListChanged() override { interrupted = true; }
     std::atomic<bool> interrupted {false};
     Transport& transport;
+    Capture::OpenChannel openChannel;
     bool asio = false;
     int buffer = 0;
     juce::String input;

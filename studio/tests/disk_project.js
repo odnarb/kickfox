@@ -56,9 +56,13 @@
     saveFile()
     check(output.name.endsWith('.kickfox')&&output.blob.size>bytes*4/3,'Missing project download')
     stage='portable reopen'
-    const projectData=JSON.parse(await output.blob.text())
+    const original=media
+    const projectData=await readProject(output.blob)
+    check(projectData.files.every(f=>f.bytes instanceof Blob),'Expected sliced project audio')
     output=null
     await openSnapshot(projectData)
+    for(const [key,m] of media)check(m.raw===original.get(key).raw&&m.buffer===original.get(key).buffer,
+      'Reopen duplicated unchanged audio')
     verify(serial(false))
     stage='draft write'
     // Distinguish this write from the earlier autosave after a forced exit.
@@ -77,6 +81,24 @@
     check(dirty,'Expected automatic draft recovery')
     verify(serial(false))
     check(selection===mix.tracks[4].id,'Recovered stale autosave')
+    if(TEST_PLAYBACK){
+      stage='disk transport'
+      const until=async predicate=>{
+        for(let i=0;i<100;i++){if(predicate())return;await wait()}
+        throw Error('Playback did not reach its target at '+engine.position)
+      }
+      check(window.kickfoxDiskPlayback,'Disk playback missing')
+      await engine.play(mix,278.95,[278.5,279.1])
+      await until(()=>engine.playing&&engine.position<278.9&&engine.peaks().left>0)
+      check(engine.sources.size===5,'Missing native source cache')
+      engine.update({...mix,master:-9},null)
+      engine.seek(4.25)
+      await until(()=>engine.playing&&engine.position>4.3&&engine.position<6&&engine.peaks().right>0)
+      const section=await engine.render(mix,{firstFrame:48000,frameCount:48001})
+      check(section.length===48001&&engine.playing,'Parallel analysis stopped playback')
+      engine.pause()
+      check(mix.master===-3,'Monitoring altered the approved mix')
+    }
     stage='render'
     exportDialog()
     await renderFile()

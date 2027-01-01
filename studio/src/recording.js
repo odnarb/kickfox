@@ -18,8 +18,8 @@ function recordingPlan(text,start){
   if(Math.max(mix.tracks.length,activeMedia().size)+count>64)throw Error('Keep the project within 64 tracks and sources.')
   let bytes=MEDIA_BUDGET
   for(const file of activeMedia().values())bytes-=file.raw.byteLength
-  // 24-bit mono WAV per track, bounded by project and native capture storage.
-  const capacity=Math.floor(Math.min((1200-start)*48000,32*1024**2/count,(bytes/count-45)/3))
+  // Each mono WAV needs a 44-byte header and up to one pad byte.
+  const capacity=Math.min(1200*48000-Math.round(start*48000),Math.floor((bytes/count-45)/3))
   if(capacity<48000)throw Error('Leave at least one second of timeline and project storage for each input.')
   return {armed:armed.map(Number).sort((a,b)=>a-b),capacity}
 }
@@ -115,6 +115,25 @@ async function deviceDialog(recording){
   await refresh(true)
 }
 
+// Only one second of one input crosses WebView2 at once. Fill the final
+// editor and project buffers directly, including RIFF padding on the last page.
+async function readRecording(channel,total,progress){
+  const buffer=engine.ctx.createBuffer(1,total,48000),plane=buffer.getChannelData(0)
+  const wav=new Uint8Array(44+total*3+total%2)
+  wav.set(engine.wavHeader(total,48000,true))
+  for(let offset=0;offset<total;offset+=48000){
+    const frames=Math.min(48000,total-offset)
+    await engine.request('recordRead',{channel,offset,frames},(m,data)=>{
+      if(m.channels!==1||m.frames!==frames||data.length!==frames)throw Error('Unexpected recording block.')
+      plane.set(data,offset)
+      const part={length:frames,numberOfChannels:1,getChannelData:()=>data}
+      wav.set(engine.encodePCM(part,true).subarray(0,frames*3),44+offset*3)
+    })
+    progress((offset+frames)/total)
+  }
+  return {buffer,raw:wav.buffer,stats:measure(buffer)}
+}
+
 // A closed dialog can still be writing the take. Its elements also remain
 // mounted after completion, so the window cannot infer this from the DOM.
 let takeActive=false
@@ -122,14 +141,14 @@ function recordingDialog({armed,capacity},start,initial){
   takeActive=true
   modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
     armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞</kbd></div>').join('')+
-    '<p>Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
+    '<p id="takeHint">Recording to temporary disk storage. Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
     '<div class="actions"><button id="takeDiscard" class="line">Discard</button><button class="primary" id="takeStop" autofocus>Stop and keep</button></div></section>')
   dialog.classList.add('deviceDialog')
   const stop=$('#takeStop'),discard=$('#takeDiscard'),rows=$$('#dialog .listrow')
   const time=$('#takeTime'),status=$('#takeStatus')
-  let timer,finishing=false
-  const escape=e=>{e.preventDefault();finish(true)}
-  const close=()=>finish(true)
+  let timer,finishing=false,decide
+  const close=()=>decide?decide(true):finish(true)
+  const escape=e=>{e.preventDefault();close()}
   dialog.addEventListener('cancel',escape)
   dialog.addEventListener('close',close)
   const owner=project
@@ -143,19 +162,31 @@ function recordingDialog({armed,capacity},start,initial){
     status.textContent=keep?'Saving tracks…':'Discarding take…'
     try{
       if(!keep){await engine.request('recordCancel');dialog.close();return}
-      const buffers=await engine.request('recordStop',{},(m,data)=>{
-        if(m.channels!==armed.length||data.length!==m.frames*armed.length||m.frames>capacity)throw Error('Unexpected recording size.')
-        return armed.map((n,i)=>{
-          const b=engine.ctx.createBuffer(1,m.frames,48000)
-          b.getChannelData(0).set(data.subarray(i*m.frames,(i+1)*m.frames))
-          return b
-        })
-      })
-      const files=[]
-      for(const [i,buffer] of buffers.entries()){
-        const name='Input '+armed[i]+' · Take '+(media.size+1)
-        files.push({key:id(),name,buffer,raw:await engine.wav(buffer,true).arrayBuffer(),stats:measure(buffer)})
+      const {channels,frames,warning}=await engine.request('recordStop')
+      if(channels!==armed.length||!Number.isInteger(frames)||frames<480||frames>capacity)throw Error('Unexpected recording size.')
+      time.textContent=fmt(frames/48000)
+      if(warning&&dialog.open){
+        status.textContent=warning
+        $('#takeHint').textContent=fmt(frames/48000)+' was saved across all inputs. Closing this window keeps the partial take.'
+        stop.textContent='Keep partial take'
+        stop.disabled=discard.disabled=false
+        if(exit)exit.disabled=false
+        const accept=await new Promise(resolve=>{decide=resolve})
+        decide=null
+        stop.disabled=discard.disabled=true
+        if(exit)exit.disabled=true
+        if(!accept){await engine.request('recordCancel');dialog.close();return}
+        reason='Partial take'
       }
+      const files=[]
+      for(const [i,input] of armed.entries()){
+        const name='Input '+input+' · Take '+(media.size+1)
+        const audio=await readRecording(i,frames,fraction=>{
+          status.textContent='Saving input '+input+' · '+Math.round(100*(i+fraction)/armed.length)+'%'
+        })
+        files.push({key:id(),name,...audio})
+      }
+      await engine.request('recordCancel') // Release the completed temporary files.
       if(project!==owner)throw Error('Project changed during capture.')
       canEdit()
       const next=copy(mix)
@@ -168,7 +199,7 @@ function recordingDialog({armed,capacity},start,initial){
       commit('record inputs',next,next.tracks.at(-files.length).id)
       zoomTo(1);seek(start)
       dialog.close()
-      tip((reason?reason+' · ':'')+files.length+' '+(files.length===1?'track':'tracks')+' kept · '+fmt(buffers[0].duration))
+      tip((reason?reason+' · ':'')+files.length+' '+(files.length===1?'track':'tracks')+' kept · '+fmt(frames/48000))
     }catch(e){
       await engine.request('recordCancel').catch(()=>{})
       dialog.close();error(e)
@@ -194,8 +225,8 @@ function recordingDialog({armed,capacity},start,initial){
       timer=setTimeout(poll,80)
     }catch(e){if(!finishing)finish(true,e.message)}
   }
-  dialog.querySelector('[data-act="close"]').onclick=e=>{e.stopPropagation();finish(true)}
-  stop.onclick=()=>finish(true)
-  discard.onclick=()=>finish(false)
+  dialog.querySelector('[data-act="close"]').onclick=e=>{e.stopPropagation();close()}
+  stop.onclick=close
+  discard.onclick=()=>decide?decide(false):finish(false)
   poll()
 }

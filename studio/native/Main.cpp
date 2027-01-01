@@ -207,6 +207,7 @@ private:
             case WM_SETFOCUS:
                 if (self->controller) self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 break;
+            case kf::EngineBridge::audioUploaded: self->engine.finishUpload((int)w); return 0;
             case WM_TIMER:
                 if (w == 2) return self->fail(!self->awaitingDownload ? "Native editor self-test timed out."
                     : self->testDownload ? "Export download did not finish." : "Export did not start a download.");
@@ -227,7 +228,7 @@ private:
     void setup(ICoreWebView2Controller* ctl) {
         controller = ctl;
         require(SUCCEEDED(ctl->get_CoreWebView2(&web)), "Cannot access the Studio editor.");
-        engine.connect(environment.Get(), web.Get());
+        engine.connect(environment.Get(), web.Get(), window);
         layout();
         ctl->put_IsVisible(TRUE);
         ComPtr<ICoreWebView2Settings> settings;
@@ -371,6 +372,7 @@ private:
             });
         const auto flags=String("Object.defineProperty(window,'kickfoxNative',{value:true});")+
             "Object.defineProperty(window,'kickfoxDiskRender',{value:true});"+
+            "Object.defineProperty(window,'kickfoxDiskPlayback',{value:true});"+
             (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
             (!smoke&&url.startsWith("http:")&&!url.startsWith("http://127.0.0.1:47637/")?
                 "Object.defineProperty(window,'kickfoxTemporaryDraft',{value:true});":"")+

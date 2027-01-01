@@ -58,7 +58,7 @@ FetchContent_Declare(webview2
 FetchContent_MakeAvailable(webview2)
 target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
 target_compile_definitions(juce_audio PRIVATE JUCE_ASIO=1 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0)
-add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp Output.cpp)
+add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 add_executable(disk_tests DiskTests.cpp)

@@ -1,7 +1,7 @@
 #pragma once
 #include "Output.h"
 #include "Session.h"
-#include "DiskRender.h"
+#include "DiskPlayback.h"
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -15,7 +15,9 @@ using Microsoft::WRL::ComPtr;
 class EngineBridge {
 public:
     explicit EngineBridge(bool test) : testMode(test) {}
-    void connect(ICoreWebView2Environment* env, ICoreWebView2* view);
+    static constexpr UINT audioUploaded = WM_APP + 95;
+    void connect(ICoreWebView2Environment* env, ICoreWebView2* view, HWND);
+    void finishUpload(int id);
     void reset();
     void dispatch(const juce::var&);
     void tick();
@@ -28,19 +30,24 @@ private:
     Block allocate(int id, int frames, int channels);
     void transfer(const Block&, bool writable);
     void send(const juce::var&);
-    void commit(const juce::String&);
-    void render(int id, Session session, RenderRange range);
+    void commit(int id, const juce::var&);
+    void render(int id, const juce::var&);
 
     bool testMode;
+    HWND window = nullptr;
     ComPtr<ICoreWebView2Environment12> environment;
     ComPtr<ICoreWebView2_17> web;
     Transport transport;
     Output output {transport};
     int revision = 0;
     Session current;
-    Sources sources;
+    DiskPlayback playback;
+    DiskSources sources;
+    std::shared_ptr<DiskSource> writing;
+    std::future<void> upload;
+    int uploadId = 0;
     juce::String loading;
-    Block input, bounce, stage;
+    Block input, bounce;
     std::unique_ptr<DiskRender> disk;
     std::atomic<bool> cancelled {false};
     std::future<void> worker;

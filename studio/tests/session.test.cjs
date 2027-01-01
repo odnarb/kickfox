@@ -124,6 +124,72 @@ test('Draft upgrade, incremental edits, rollback and replacement preserve the co
   assert.deepEqual(results, [true,true,true,-4,true,-6,true,true,true])
 })
 
+test('Portable slices reuse exact audio, preserve changed bytes and reject damaged projects', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  await page.evaluate(async () => {
+    const original = media.get('fox')
+    const data = serial(true)
+    data.name = '東京 🎧 "bytes" \\'
+    const load = () => readProject(new Blob([JSON.stringify(data, null, 2)]))
+    const first = await load()
+    if (!(first.files[0].bytes instanceof Blob)) throw Error('Expected a source slice')
+    await openSnapshot(first)
+    const restored = media.get('fox')
+    if (project.name !== data.name || original.raw !== restored.raw || original.buffer !== restored.buffer)
+      throw Error('Reopen lost the title or duplicated audio')
+
+    // Alter one byte in the final block without invalidating the MP3 header.
+    const replacement = new Uint8Array(original.raw.slice(0))
+    replacement[replacement.length-1] ^= 1
+    data.files[0].bytes = base64(replacement)
+    await openSnapshot(await load())
+    const next = media.get('fox')
+    if (!sameBytes(next.raw, replacement.buffer) || next.buffer === original.buffer || sameBytes(original.raw,next.raw))
+      throw Error('Source ID was trusted over changed audio')
+
+    const before = project
+    const invalid = await load()
+    const blob = invalid.files[0].bytes
+    invalid.files[0].bytes = new Blob([blob.slice(0,-4), '!!!!'])
+    let failed = false
+    try { await openSnapshot(invalid) } catch { failed = true }
+    if (!failed || project !== before || media.get('fox') !== next) throw Error('Corrupt file replaced the session')
+    const opening = $('#openFile').onchange({target:{files:[projectBlob()]}})
+    if (!dialog.open || !$('#opening')) throw Error('Missing cancel control')
+    dialog.close()
+    await opening
+    if (project !== before || saveTimer != null) throw Error('Canceled reopen replaced the draft')
+
+    // A matching cached ID must never hide a different block in storage.
+    await draft('put',serial(false))
+    if ((await draft('get')).files[0].bytes !== next.raw) throw Error('Unchanged draft duplicated media')
+    const db = await storage()
+    const key = partKey(draftKeys.get(next.raw), Math.floor((next.raw.byteLength-1)/assetChunk))
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('drafts','readwrite')
+      const store = tx.objectStore('drafts'), read = store.get(key)
+      read.onsuccess = () => {
+        const block = new Uint8Array(read.result)
+        block[block.length-1] ^= 1
+        store.put(block.buffer,key)
+      }
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+    })
+    if (!sameBytes((await draft('get')).files[0].bytes,original.raw)) throw Error('Stale draft cache')
+    await draft('put',serial(false))
+    if ((await draft('get')).files[0].bytes !== next.raw) throw Error('Draft did not repair changed block')
+    for (const length of [65536,65537,65538,786432,786433]) {
+      const bytes = replacement.subarray(0,length)
+      const audio = new Blob([base64(bytes)])
+      const decoded = await readAudio(audio, null, length)
+      if (!sameBytes(decoded,bytes.slice().buffer)) throw Error('Padding error at '+length)
+    }
+  })
+})
+
 test('Loop, A/B, fader and EQ stay on one transport and selected channel', async t => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   t.after(() => browser.close())

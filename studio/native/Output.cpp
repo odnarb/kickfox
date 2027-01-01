@@ -89,7 +89,7 @@ void Output::close() {
 }
 
 void Output::tick() {
-    if (capture && device && (interrupted || capture->full())) {
+    if (capture && device && (interrupted || capture->failed() || capture->full())) {
         const bool fault = interrupted.load();
         stopDevice();
         interrupted = fault;
@@ -144,10 +144,11 @@ void Output::command(const var& request, DynamicObject& result, bool test) {
             require(ch > inputs.getHighestBit(), "Input channels must be in order and unique.");
             inputs.setBit(ch);
         }
-        const int capacity = integer(request["capacity"], rate / 100, Capture::maxSamples / armed->size());
+        const int capacity = integer(request["capacity"], rate / 100,
+                                     std::min(maxFrames, Capture::maxSamples / armed->size()));
         close();
         try {
-            capture = std::make_unique<Capture>(armed->size(), capacity);
+            capture = std::make_unique<Capture>(armed->size(), capacity, openChannel);
             start(inputs);
             status(result);
         } catch (...) { close(); throw; }
@@ -155,20 +156,26 @@ void Output::command(const var& request, DynamicObject& result, bool test) {
         require(capture != nullptr, "No recording is active.");
         result.setProperty("frames", capture->frames());
         result.setProperty("full", capture->full());
-        result.setProperty("interrupted", interrupted.load());
+        result.setProperty("interrupted", interrupted.load() || capture->failed());
         result.setProperty("levels", capture->levels());
         status(result);
+    } else if (op == "recordStop") {
+        require(capture != nullptr, "No recording is active.");
+        const bool fault = interrupted.load();
+        stopDevice();
+        interrupted = false;
+        result.setProperty("frames", capture->finish());
+        result.setProperty("channels", capture->channels());
+        result.setProperty("warning", capture->failed() ? capture->warning() :
+                           fault ? String("The input device was interrupted.") : String{});
     } else if (op == "recordCancel") {
         if (capture) close();
     } else throw std::runtime_error("Unknown device command.");
 }
 
-std::unique_ptr<AudioBuffer<float>> Output::stopRecording() {
-    require(capture != nullptr, "No recording is active.");
-    stopDevice();
-    interrupted = false;
-    auto take = std::move(capture);
-    return take->finish();
+void Output::readRecording(int channel, int offset, float* target, int count) {
+    require(capture != nullptr && !device, "Stop the recording before reading it.");
+    capture->read(channel, offset, target, count);
 }
 
 void Output::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputCount,

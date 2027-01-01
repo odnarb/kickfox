@@ -44,16 +44,23 @@ Start each experiment in a separate worktree with its own build directory, test 
 | **Loudness** | Low for an independent checker. Replacing the meter also affects mastering and AI decisions. | Run [libebur128](https://github.com/jiixyj/libebur128) beside [Studio's meter](../studio/src/analysis.js) on identical PCM. Investigate disagreements against reference signals. |
 | **Lossless export** | Low at the encoder boundary. Player compatibility still needs testing. | Compare [JUCE FLAC](https://docs.juce.com/master/classjuce_1_1FlacAudioFormat.html) with the WAV master. Verify decoded sample equality, tags, seek and Android playback. |
 | **Time and pitch** | Moderate for an offline render. Live stretching affects latency, automation and timeline alignment. | Audition [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) on drums, piano and sustained chords. Check transients, duration and loop seams. |
-| **Disk streaming** | Deep. [Tracks](../studio/native/Mixer.h) own decoded buffers and [project saves](../studio/src/sessions.js) embed media. | Compare JUCE [read-ahead](https://docs.juce.com/master/classjuce_1_1BufferingAudioReader.html) and [background writing](https://docs.juce.com/master/classjuce_1_1AudioFormatWriter_1_1ThreadedWriter.html) with today's in-memory path. Test slow disks, cancellation and recovery. |
+| **Disk streaming** | Deep. [Playback](../studio/native/DiskPlayback.cpp), [recording](../studio/native/Capture.cpp) and [project saves](../studio/src/sessions.js) have different timing and retention needs. | Check slow disks, cancellation, recovery and sample accuracy against the original in-memory mixer. |
 | **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
 
 ### First results for 0.6
 
 The Windows [offline export worker](../studio/native/DiskRender.cpp) now reads 4,096 frames per lane at a time and uses one mixer for the entire render. The [editor](../studio/src/sessions.js) saves changed media separately from the draft manifest. A five-minute 48 kHz stereo original at 24 bits with four 16-bit stereo stems uses 302.1 MiB of the new 320 MiB project allowance.
 
-The [large project check](../studio/tests/disk_project.py) passed a portable save and reopen, forced exit after a committed draft, recovery and a five-minute stereo export. In one Windows run, sampled private memory across Studio and WebView2 peaked at 4.17 GiB during import, save and reopen and 1.53 GiB during recovery and export. The native host peaked at 6.9 MiB during the second phase. These figures include the test fixtures and verification copies. They measure two different workloads and do not establish a before-and-after memory saving.
+The [large project check](../studio/tests/disk_project.py) measured peak private memory across Studio and WebView2 in two matched Windows runs with `--measure`. The new editor reads embedded audio in slices and reuses unchanged sources after comparing their bytes. Each row includes test fixtures and verification copies. Timings are single observations on this machine.
 
-**Next for streaming.** Reduce WebView2's peak memory when reopening embedded audio. Prototype background prefetch for playback with seek and loop invalidation. Test disk stalls, eight-input recording, interrupted writes and recovery before relying on disk in live sessions. Keep the device callback free of file I/O.
+| Five-minute project | Before at `5e17dd3` | With sliced reads and live streaming |
+| --- | ---: | ---: |
+| Import, save and reopen | 4,267.9 MiB / 29.2 s | 2,033.4 MiB / 11.2 s |
+| Recover after forced exit and export | 1,571.7 MiB / 15.9 s | 1,347.1 MiB / 8.6 s |
+
+Live playback and analysis share the exporter's immutable disk cache. A separate run with `--playback` passed loop wrap, backward seek and concurrent analysis before export. Native comparisons covered edits, seek fades and slow reads. The Windows output check played one second of silence. Eight synthetic inputs preserved their alignment, and simulated writer stalls and failures preserved the complete prefix of the take.
+
+**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Investigate recovery of unfinished takes after a process crash. The editor still holds whole decoded sources for waveform drawing and editing. Profile those allocations before redesigning the media model.
 
 | Isolated experiment | Result | Decision |
 | --- | --- | --- |

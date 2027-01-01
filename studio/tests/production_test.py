@@ -122,10 +122,25 @@ def exercise(page, args):
         assert state("engine.buffers.get(mix.tracks[2].media).numberOfChannels===1")
         assert state("engine.buffers.get(mix.tracks[3].media).getChannelData(0)[200]===-.5")
         assert state("window.lastCapture.armed") == [1,2]
+        assert state("window.releasedCapture")
         assert state("mix.tracks.slice(2).every(t => new DataView(media.get(t.media).raw).getUint16(22,true) === 1)")
         state("historyMove(true)")
         assert state("mix")==original and state("activeMedia().size===1")
-        print("Two-channel capture UI and one-step undo passed using simulated inputs.")
+        state("window.inputWarning='Disk full. Recording stopped.'")
+        for keep in (False, True):
+            page.click('#productionActions [data-act=record]')
+            page.click('#deviceApply')
+            expect(page.locator('#takeStop')).to_have_text('Keep partial take')
+            expect(page.locator('#takeStatus')).to_have_text('Disk full. Recording stopped.')
+            assert state("!window.releasedCapture && takeActive")
+            page.click('#takeStop' if keep else '#takeDiscard')
+            until("!dialog.open && !takeActive && window.releasedCapture")
+            if keep:
+                assert state("mix.tracks.length===3 && mix.tracks[2].out===.1")
+                state("historyMove(true)")
+            assert state("mix")==original
+        state("window.inputWarning=''")
+        print("Two-channel capture, interrupted take decisions and undo passed using simulated inputs.")
         # Exercise the chooser without a plug-in install or a local stem model.
         page.set_viewport_size({"width":860,"height":720})
         state("stemDialog({stems:true})")

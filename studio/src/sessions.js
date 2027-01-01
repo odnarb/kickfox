@@ -12,6 +12,30 @@ function storage(){
 // Cache by immutable bytes instead. Audio, deletions and the last committed
 // snapshot share one IndexedDB transaction, including on the first upgrade.
 const draftKeys=new WeakMap()
+// A project can reuse a source ID for new audio. Compare every block, keeping
+// the immutable original until the first mismatch, then copy the common prefix.
+function sourceReader(size,previous){
+  let bytes=previous?.byteLength===size?previous:new ArrayBuffer(size),pos=0
+  return {
+    append(data){
+      if(bytes===previous){
+        const old=new Uint8Array(previous,pos,data.length)
+        let i=0
+        while(i<data.length&&old[i]===data[i])i++
+        if(i<data.length){
+          bytes=new ArrayBuffer(size)
+          new Uint8Array(bytes).set(new Uint8Array(previous,0,pos))
+        }
+      }
+      if(bytes!==previous)new Uint8Array(bytes,pos,data.length).set(data)
+      pos+=data.length
+    },
+    finish(){
+      if(pos!==size)throw Error('Incomplete project audio.')
+      return bytes
+    }
+  }
+}
 // Large records spill into WebView2 blob storage. A second 302 MiB draft
 // could then fail with InvalidBlob even with ample disk space.
 const assetChunk=60*1024,assetBatch=64
@@ -35,28 +59,34 @@ async function draft(action,value){
           if(f.bytes instanceof ArrayBuffer)continue
           if(typeof f.asset!=='string'||!f.asset.startsWith('media-')||!Number.isSafeInteger(f.size)||
              f.size<=0||(total+=f.size)>MEDIA_BUDGET){tx.abort();return}
-          f.bytes=new ArrayBuffer(f.size)
-          draftKeys.set(f.bytes,f.asset)
+          const previous=media.get(f.key)?.raw
+          const reader=sourceReader(f.size,draftKeys.get(previous)===f.asset?previous:null)
           const count=Math.ceil(f.size/assetChunk)
           for(let i=0;i<count;i+=assetBatch){
             const end=Math.min(i+assetBatch,count)
             const keys=IDBKeyRange.bound(partKey(f.asset,i),partKey(f.asset,end-1))
-            pending.push({keys,bytes:f.bytes,i,end})
+            pending.push({keys,reader,f,i,end,count})
           }
-          delete f.size
-          delete f.asset
         }
         function next(){
           if(!pending.length)return
-          const {keys,bytes,i,end}=pending.shift(),source=o.getAll(keys)
+          const {keys,reader,f,i,end,count}=pending.shift(),source=o.getAll(keys)
           source.onsuccess=()=>{
             if(source.result.length!==end-i){tx.abort();return}
             for(let n=i;n<end;n++){
               const data=source.result[n-i],pos=n*assetChunk
-              if(!(data instanceof ArrayBuffer)||data.byteLength!==Math.min(assetChunk,bytes.byteLength-pos)){
+              if(!(data instanceof ArrayBuffer)||data.byteLength!==Math.min(assetChunk,f.size-pos)){
                 tx.abort();return
               }
-              new Uint8Array(bytes,pos,data.byteLength).set(new Uint8Array(data))
+              reader.append(new Uint8Array(data))
+            }
+            if(end===count){
+              f.bytes=reader.finish()
+              const old=media.get(f.key)?.raw
+              if(f.bytes!==old&&draftKeys.get(old)===f.asset)draftKeys.delete(old)
+              draftKeys.set(f.bytes,f.asset)
+              delete f.size
+              delete f.asset
             }
             next()
           }
@@ -139,6 +169,62 @@ function saveFile(){
   download(projectBlob(),cleanName(project.name)+'.kickfox')
   dirty=false;tip('Project download requested · includes all referenced audio and versions.')
 }
+// Schema 1 stores each source as one unescaped Base64 string. Find long
+// spans between ASCII quotes by byte offset so UTF-8 names, whitespace and
+// field order survive. JSON.parse still validates the surrounding document.
+async function readProject(file,checkOpen){
+  const step=1024**2,parts=[],audio=new Map()
+  let quote=-1,start=0,escaped=false
+  for(let pos=0;pos<file.size;pos+=step){
+    checkOpen?.()
+    const chunk=new Uint8Array(await file.slice(pos,pos+step).arrayBuffer())
+    let offset=0
+    for(let i=chunk.indexOf(34);i>=0;i=chunk.indexOf(34,i+1)){
+      const end=pos+i,begin=quote+1
+      const plain=!escaped&&(end-begin>=65536)&&!chunk.subarray(offset,i).includes(92)
+      quote=end
+      offset=i+1
+      escaped=false
+      if(!begin||!plain)continue
+      const prefix=await file.slice(Math.max(0,begin-129),begin-1).text()
+      if(!/[,{]\s*"bytes"\s*:\s*$/.test(prefix))continue
+      if(audio.size>=64)throw Error('Too many project sources.')
+      const token=id()
+      parts.push(file.slice(start,begin),token)
+      audio.set(token,file.slice(begin,end))
+      start=end
+    }
+    // Noncanonical JSON escapes (e.g. \/ in older tools) need JSON.parse.
+    escaped||=chunk.subarray(offset).includes(92)
+  }
+  checkOpen?.()
+  const data=JSON.parse(await new Blob([...parts,file.slice(start)]).text())
+  if(Array.isArray(data?.files))for(const f of data.files){
+    const part=audio.get(f?.bytes)
+    if(part){audio.delete(f.bytes);f.bytes=part}
+  }
+  if(audio.size)throw Error('Invalid project audio fields.')
+  return data
+}
+async function readAudio(blob,previous,budget,checkOpen){
+  const step=1024**2,tail=await blob.slice(-2).text()
+  const size=Math.floor(blob.size*3/4)-(tail==='=='?2:tail.endsWith('=')?1:0)
+  if(size>budget)throw Error('Project media cannot be restored in this build.')
+  const reader=sourceReader(size,previous)
+  const scratch=new Uint8Array(Math.min(size,step*3/4))
+  for(let pos=0;pos<blob.size;pos+=step){
+    checkOpen?.()
+    const text=await blob.slice(pos,pos+step).text()
+    // Base64 decoders accept raw newlines, but JSON strings cannot.
+    if(/[\x00-\x1f]/.test(text))throw Error('Invalid project audio.')
+    if(scratch.setFromBase64){
+      const {read,written}=scratch.setFromBase64(text)
+      if(read!==text.length)throw Error('Invalid project audio.')
+      reader.append(scratch.subarray(0,written))
+    }else reader.append(new Uint8Array(rawData(text)))
+  }
+  return reader.finish()
+}
 const validID=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x)
 function validate(m,files){
   const num=(x,a,b)=>Number.isFinite(x)&&x>=a&&x<=b
@@ -152,13 +238,25 @@ function validate(m,files){
     t.stats=src.stats;seen.add(t.id)
   }
 }
-async function openSnapshot(o){
+async function openSnapshot(o,checkOpen){
+  checkOpen?.()
   if(o?.format!=='kickfox-studio'||o.schema!==1||!Array.isArray(o.files)||o.files.length>64||typeof o.name!=='string'||typeof o.artist!=='string'||!Array.isArray(o.versions)||o.versions.length>100||!Array.isArray(o.exports))throw Error('Choose a Kickfox Studio project file.')
   const files=new Map();let total=0
   for(const f of o.files){
-    const raw=f.bytes instanceof ArrayBuffer?f.bytes:rawData(f.bytes)
-    if(!validID(f.key)||files.has(f.key)||typeof f.name!=='string'||(total+=raw.byteLength)>MEDIA_BUDGET)throw Error('Project media cannot be restored in this build.')
-    const buffer=await engine.decode(raw);files.set(f.key,{name:f.name,raw,buffer,stats:measure(buffer),...(f.pattern!=null?{pattern:KFInstrument.validate(f.pattern)}:{})})
+    checkOpen?.()
+    if(!validID(f.key)||files.has(f.key)||typeof f.name!=='string')throw Error('Project media cannot be restored in this build.')
+    const old=media.get(f.key)
+    let raw
+    if(f.bytes instanceof Blob)raw=await readAudio(f.bytes,old?.raw,MEDIA_BUDGET-total,checkOpen)
+    else{
+      raw=f.bytes instanceof ArrayBuffer?f.bytes:rawData(f.bytes)
+      if(old&&old.raw!==raw&&sameBytes(old.raw,raw))raw=old.raw
+    }
+    if((total+=raw.byteLength)>MEDIA_BUDGET)throw Error('Project media cannot be restored in this build.')
+    const reuse=old?.raw===raw
+    const buffer=reuse?old.buffer:await engine.decode(raw)
+    const stats=reuse?old.stats:measure(buffer)
+    files.set(f.key,{name:f.name,raw,buffer,stats,...(f.pattern!=null?{pattern:KFInstrument.validate(f.pattern)}:{})})
   }
   validate(o.mix,files)
   o.versions.forEach(v=>{if(typeof v.name!=='string')throw Error('Invalid version.');validate(v.mix,files)})
@@ -169,6 +267,7 @@ async function openSnapshot(o){
     .map(x=>({...x,checked:x.checked===true}))
   o.passes=validPasses(o.passes)
   delete o.files
+  checkOpen?.()
   install(o,files,true)
 }
 function projectMenu(){

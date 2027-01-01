@@ -20,7 +20,8 @@ var error(int id, const String& message) {
 }
 }
 
-void EngineBridge::connect(ICoreWebView2Environment* env, ICoreWebView2* view) {
+void EngineBridge::connect(ICoreWebView2Environment* env, ICoreWebView2* view, HWND target) {
+    window = target;
     require(SUCCEEDED(env->QueryInterface(IID_PPV_ARGS(&environment))) &&
             SUCCEEDED(view->QueryInterface(IID_PPV_ARGS(&web))), "Update the WebView2 runtime to use native audio.");
 }
@@ -29,7 +30,10 @@ void EngineBridge::reset() {
     output.close();
     cancelled = true;
     if (worker.valid()) { worker.wait(); worker = {}; }
-    input = bounce = stage = {};
+    if (upload.valid()) { upload.wait(); upload = {}; }
+    input = bounce = {};
+    playback.clear();
+    writing.reset();
     disk.reset();
     loading.clear();
     current = {};
@@ -61,26 +65,56 @@ void EngineBridge::transfer(const Block& block, bool write) {
             JSON::toString(metadata, true).toWideCharPointer())), "Cannot transfer audio to the editor.");
 }
 
-void EngineBridge::commit(const String& key) {
-    auto block = std::move(input);
-    require(block.buffer && key == loading, "Unexpected recording upload.");
-    auto copy = std::make_shared<AudioBuffer<float>>(block.channels, block.frames);
-    for (int ch = 0; ch < block.channels; ++ch) {
-        copy->copyFrom(ch, 0, block.data + ch * block.frames, block.frames);
-        const auto* samples = copy->getReadPointer(ch);
-        for (int n = 0; n < block.frames; ++n)
-            require(std::isfinite(samples[n]) && std::abs(samples[n]) <= 32.f, "Invalid source audio level.");
-    }
-    sources.emplace(key, std::move(copy));
-    loading.clear();
+void EngineBridge::commit(int id, const var& request) {
+    const auto key = identifier(request["key"]);
+    require(input.buffer && key == loading && !upload.valid(), "Unexpected audio upload.");
+    const int total = integer(request["total"], input.frames, maxFrames);
+    size_t bytes = sizeof(float) * total * input.channels;
+    for (const auto& item : sources) bytes += item.second->size();
+    require(sources.size() < 65 && bytes <= (size_t(1)<<30),
+            "Playback storage is full. Use shorter audio or fewer sources.");
+    uploadId = id;
+    upload = std::async(std::launch::async, [this, id, total] {
+        // Wake the message thread after each packet, independent of the
+        // 33 ms meter timer. Only the message thread touches WebView2.
+        struct Notify {
+            HWND hwnd;
+            int id;
+            ~Notify() { PostMessageW(hwnd, EngineBridge::audioUploaded, id, 0); }
+        } notify {window, id};
+        if (!writing) writing = std::make_shared<DiskSource>(total, input.channels);
+        require(writing->length == total && writing->channels == input.channels,
+                "Inconsistent playback source.");
+        writing->append(input.data, input.frames);
+    });
 }
 
-void EngineBridge::render(int id, Session s, RenderRange range) {
-    require(!worker.valid(), "Wait for the current render to finish.");
+void EngineBridge::finishUpload(int id) {
+    if (!upload.valid() || id != uploadId) return;
+    try {
+        upload.get();
+        if (writing->complete()) {
+            sources.emplace(loading, std::move(writing));
+            loading.clear();
+        }
+        send(reply(id));
+    } catch (const std::exception& e) {
+        writing.reset();
+        loading.clear();
+        send(error(id, e.what()));
+    }
+    input = {};
+}
+
+void EngineBridge::render(int id, const var& request) {
+    require(!worker.valid() && !disk, "Wait for the current render to finish.");
+    auto job = std::make_unique<DiskRender>(sources);
+    job->begin(request);
+    const auto range = parseRenderRange(request, job->remaining());
     bounce = allocate(id, range.frameCount, 2);
     cancelled = false;
-    worker = std::async(std::launch::async, [this, range, s = std::move(s), data = bounce.data] {
-        require(renderRange(s, range, data, data + range.frameCount, cancelled), "Render cancelled.");
+    worker = std::async(std::launch::async, [this, range, job = std::move(job), data = bounce.data] {
+        job->window(range, data, cancelled);
     });
 }
 
@@ -91,40 +125,30 @@ void EngineBridge::dispatch(const var& request) {
         const auto op = request["op"].toString();
         auto result = reply(id);
         if (op == "allocate") {
-            auto key = identifier(request["key"]);
-            const int frames = integer(request["frames"], 1, maxFrames);
+            const auto key = identifier(request["key"]);
+            const int frames = integer(request["frames"], 1, DiskSource::packet);
             const int channels = integer(request["channels"], 1, 2);
-            size_t bytes = sizeof(float) * frames * channels;
-            for (const auto& item : sources)
-                bytes += sizeof(float) * item.second->getNumSamples() * item.second->getNumChannels();
-            require(!sources.count(key) && sources.size() < 65 && bytes <= (size_t(1)<<30),
-                    "Native audio storage is full. Use a shorter recording or fewer tracks.");
+            require(!upload.valid() && !input.buffer && !sources.count(key)
+                    && (loading.isEmpty() || loading == key), "Finish the previous audio upload.");
             loading = key;
             input = allocate(id, frames, channels);
             return transfer(input, true);
-        }
-        if (op == "diskAllocate") {
-            require(!worker.valid() && !stage.buffer, "Finish the previous export block.");
-            const int frames = integer(request["frames"], 1, DiskRender::packet);
-            const int channels = integer(request["channels"], 1, 2);
-            if (!disk) {
-                disk = std::make_unique<DiskRender>();
+        } else if (op == "commit") {
+            return commit(id, request);
+        } else if (op == "dropUpload") {
+            require(!upload.valid(), "Wait for the audio upload.");
+            input = {};
+            loading.clear();
+            writing.reset();
+        } else if (op == "diskNext") {
+            require(!worker.valid(), "Wait for the current render.");
+            if (request.hasProperty("mix")) {
+                require(!disk, "An export is already active.");
+                disk = std::make_unique<DiskRender>(sources);
+                disk->begin(request);
                 cancelled = false;
             }
-            stage = allocate(id, frames, channels);
-            return transfer(stage, true);
-        } else if (op == "diskWrite") {
-            require(disk && !worker.valid() && stage.buffer, "Unexpected export block.");
-            const auto key = identifier(request["key"]);
-            const int total = integer(request["total"], stage.frames, maxFrames);
-            bounce = {id};
-            worker = std::async(std::launch::async, [this, key, total] {
-                disk->append(key, total, stage.channels, stage.frames, stage.data);
-            });
-            return;
-        } else if (op == "diskNext") {
-            require(disk && !worker.valid() && !stage.buffer, "Export sources are unavailable.");
-            if (request.hasProperty("mix")) disk->begin(request);
+            require(disk != nullptr, "Export sources are unavailable.");
             const int frames = std::min(DiskRender::packet, disk->remaining());
             require(frames > 0, "No remaining audio to export.");
             bounce = allocate(id, frames, 2);
@@ -136,10 +160,8 @@ void EngineBridge::dispatch(const var& request) {
             if (disk) cancelled = true;
         } else if (op == "diskEnd") {
             require(!worker.valid(), "Wait for the export worker to finish.");
-            stage = {};
             disk.reset();
-        } else if (op == "commit") commit(identifier(request["key"]));
-        else if (op == "retain") {
+        } else if (op == "retain") {
             const auto* keys = request["keys"].getArray();
             require(keys && keys->size() <= 65, "Invalid recording cache.");
             std::set<String> keep;
@@ -149,13 +171,10 @@ void EngineBridge::dispatch(const var& request) {
                 else it = sources.erase(it);
             }
         } else if (op == "render") {
-            require(!disk, "Wait for export to finish.");
-            auto session = parseSession(request, sources, true);
-            const auto range = parseRenderRange(request, session.end);
-            return render(id, std::move(session), range);
+            return render(id, request);
         } else if (op == "play" || op == "update" || op == "seek") {
             const int frame = op == "update" ? -1 : integer(request["frame"], 0, maxFrames);
-            if (op != "seek") current = parseSession(request, sources, false);
+            if (op != "seek") current = playback.prepare(request, sources, frame);
             require(current.end > 0, "Choose a mix before seeking.");
             if (!testMode && op == "play") output.open();
             transport.submit(current, id, frame);
@@ -165,14 +184,14 @@ void EngineBridge::dispatch(const var& request) {
             revision = id;
             current = {};
         } else if (op == "audioSettings" || op == "configureAudio" || op == "recordStart" ||
-                   op == "recordStatus" || op == "recordCancel") {
+                   op == "recordStatus" || op == "recordStop" || op == "recordCancel") {
             output.command(request, *result.getDynamicObject(), testMode);
             if (op == "configureAudio" || op == "recordStart" || op == "recordCancel") current = {};
-        } else if (op == "recordStop") {
-            auto take = output.stopRecording();
-            auto block = allocate(id, take->getNumSamples(), take->getNumChannels());
-            for (int ch = 0; ch < block.channels; ++ch)
-                std::copy_n(take->getReadPointer(ch), block.frames, block.data + ch * block.frames);
+        } else if (op == "recordRead") {
+            const int channel = integer(request["channel"], 0, Capture::maxInputs - 1);
+            const int offset = integer(request["offset"], 0, maxFrames - 1);
+            auto block = allocate(id, integer(request["frames"], 1, Capture::packet), 1);
+            output.readRecording(channel, offset, block.data, block.frames);
             return transfer(block, false);
         } else if (op == "devices") {
             Array<var> names;
@@ -204,6 +223,8 @@ void EngineBridge::tick() {
         current = {};
         send(error(0, "Playback stopped. Check the output device before pressing play again."));
     }
+    if (upload.valid() && upload.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        finishUpload(uploadId);
     Meter m;
     if (transport.poll(m) && m.revision == revision) {
         auto v = reply(0);
@@ -212,6 +233,7 @@ void EngineBridge::tick() {
         obj.setProperty("revision", revision);
         obj.setProperty("frame", m.frame);
         obj.setProperty("playing", m.playing);
+        obj.setProperty("buffering", m.buffering);
         obj.setProperty("left", m.left);
         obj.setProperty("right", m.right);
         var tracks(new DynamicObject);
@@ -219,16 +241,16 @@ void EngineBridge::tick() {
             tracks.getDynamicObject()->setProperty(Identifier(current.ids[i]), m.peaks[i]);
         obj.setProperty("tracks", tracks);
         send(v);
+        if (m.failed) send(error(0, "Playback stopped. Could not read temporary audio."));
         if (!m.playing) current = {};
     }
+    if (!current.end) playback.clear();
     if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             worker.get();
-            if (bounce.buffer) transfer(bounce, false);
-            else send(reply(bounce.id));
+            transfer(bounce, false);
         }
         catch (const std::exception& e) { send(error(bounce.id, e.what())); }
-        stage = {};
         bounce = {};
     }
 }

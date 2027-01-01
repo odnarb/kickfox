@@ -306,11 +306,23 @@ $('#importFiles').onchange=e=>{const files=[...e.target.files];e.target.value=''
 $('#openFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value=''
   if(!f)return
+  let progress
   try{
     if(f.size>460*1024**2)throw Error('This preview supports project files up to 460 MiB.')
     if(dirty&&!confirm('Replace this draft with the saved project?'))return
-    const data=JSON.parse(await f.text());await openSnapshot(data);saveSoon();tip('Project reopened.')
-  }catch(e){error(e)}
+    modal('Opening project','<progress id="opening"></progress><p>Checking the project and its audio…</p>'+btn('close','','Cancel','line'))
+    progress=$('#opening')
+    const revision=mixRevision
+    function checkOpen(){
+      if(!dialog.open||!progress.isConnected||revision!==mixRevision)throw Error('Opening canceled.')
+    }
+    await openSnapshot(await readProject(f,checkOpen),checkOpen)
+    saveSoon();tip('Project reopened.')
+  }catch(e){
+    if(!progress)error(e)
+    else if(dialog.open&&progress.isConnected)
+      modal('Could not open project','<p role="alert">'+esc(e.message)+'</p>'+btn('open','folder-open','Choose another file','line'))
+  }
 }
 let dragLevels=0
 window.addEventListener('dragenter',e=>{if(e.dataTransfer.types.includes('Files')&&!dialog.open){dragLevels++;$('#dragCover').hidden=false}})

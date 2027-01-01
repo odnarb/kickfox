@@ -1,30 +1,46 @@
 #pragma once
 #include "Session.h"
+#include <mutex>
 
 namespace kf {
-// One export at a time. Only append() and read() do sample I/O, both on a
-// worker. Jobs have no externally supplied file names or persistent handles.
+// A validated, immutable source after the final append. Multiple jobs can
+// hold it while the editor replaces the current project.
+class DiskSource {
+public:
+    static constexpr int block = 4096, packet = 10 * rate;
+    const int length, channels;
+    DiskSource(int frames, int planes);
+    ~DiskSource();
+    size_t size() const { return sizeof(float) * length * channels; }
+    bool complete() const { return written == length; }
+    void append(const float* data, int count);
+    void fill(juce::AudioBuffer<float>&, const Track&, int position, int count);
+private:
+    void seek(int channel, int frame);
+    std::mutex io;
+    void* file = nullptr;
+    int written = 0;
+};
+using DiskSources = std::map<juce::String, std::shared_ptr<DiskSource>>;
+
 class DiskRender {
 public:
-    static constexpr int packet = 10 * rate;
-    DiskRender();
-    ~DiskRender();
-    void append(const juce::String& key, int total, int channels, int count, const float* data);
+    static constexpr int packet = DiskSource::packet;
+    explicit DiskRender(const DiskSources& bank) : sources(bank) {}
     void begin(const juce::var& request);
     int remaining() const { return session.end - position; }
     void read(float* left, float* right, int count, const std::atomic<bool>& cancelled);
+    void window(RenderRange, float* output, const std::atomic<bool>& cancelled);
 
 private:
-    struct Source;
     struct Page {
-        Source* source;
+        DiskSource* source;
         std::shared_ptr<juce::AudioBuffer<float>> samples;
     };
-    std::map<juce::String, std::unique_ptr<Source>> sources;
+    DiskSources sources;
     std::vector<Page> pages;
     Session session;
     std::unique_ptr<Mixer> mixer;
-    size_t reserved = 0;
     int position = 0;
 };
 }

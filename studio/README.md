@@ -36,11 +36,13 @@ CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFET
 
 ### Audio path
 
-- [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory. Playback and analysis use immutable copies keyed by random identifiers. Decoding, waveforms, metering and 24-bit WAV packaging stay in the editor.
-- [Windows export](native/DiskRender.cpp) stages each distinct source as 48 kHz float PCM in an exclusive temporary file. A worker reads 4,096 frames per lane at a time. The editor receives up to ten seconds per transfer, meters across block boundaries and checks every WAV block before download. The OS removes the temporary files when their handles close, including on cancellation or process exit.
+- [Native adapter](src/native.js) sends decoded mono or stereo PCM to the [C++ host](native/EngineBridge.cpp) through WebView2 shared memory, up to ten seconds per packet. The first playback, analysis or export stages each source in an exclusive temporary file. Later jobs share the same immutable 48 kHz float data. Windows removes files after the last user releases them or the process exits.
+- [Live playback](native/DiskPlayback.cpp) reads ahead on a background thread. Each lane has eight 4,096-frame pages plus four reserved for loop starts and outgoing seek fades. The device callback only copies available samples and runs the mixer. If the reader falls behind, playback waits at the missing frame and resumes with a fade. A read failure stops playback.
+- [Windows export](native/DiskRender.cpp) reads 4,096 frames per lane at a time. The editor receives up to ten seconds per transfer, meters across block boundaries and checks every WAV block before download.
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
-- Native decoded audio is limited to 1 GiB in addition to the project limits below. Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
+- [Recording](native/Capture.cpp) uses a two-second queue per input and a separate disk writer. Eight inputs use about 2.93 MiB for the sample queue. After stop, each mono take moves to the editor in one-second packets. If the disk stalls, Studio offers to keep the complete audio shared by all inputs when possible. A crash during recording loses the unfinished take.
+- Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
 
 ## Demo session
 
@@ -127,7 +129,7 @@ The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 
 
 One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per imported file and 320 MiB of encoded media per project. Portable project files can be up to 460 MiB including base64 and metadata. Keep source backups.
 
-Budget up to 1 GiB of temporary disk space for export sources plus room for the draft and final file. The editor still decodes whole sources, reads portable JSON in memory and holds the final download as a Blob. Playback, review renders, recording and MP3 verification still need memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
+Budget up to 1 GiB for the native source cache plus room for recordings, drafts, active jobs and final files. Opening a standard Studio project reads large embedded audio fields in 1 MiB slices and reuses exact matches in the current session. Unusually escaped fields use the full JSON parser. The editor still holds encoded and decoded sources, completed takes and the final download. Review renders and MP3 verification use memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
 
 The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
 
@@ -146,7 +148,7 @@ These are the original Windows results for Studio 0.5 before integration with th
 
 **Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and EXE startup with and without the helper. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
 
-**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. The shorter native tests also check cancellation, retry, meter agreement and byte equality with the original renderer.
+**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. The shorter native tests also check cancellation, retry, meter agreement and byte equality with the original renderer.
 
 **Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 

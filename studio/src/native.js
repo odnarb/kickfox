@@ -44,6 +44,13 @@
             this.cursor=m.frame
             this.meters=m
           }
+          if(m.buffering){
+            s.waitingSince??=performance.now()
+            if(!s.warned&&performance.now()-s.waitingSince>600){
+              s.warned=true
+              this.report(Error('Waiting for disk audio. Playback will resume at the same position.'))
+            }
+          }else s.waitingSince=null
           if(!m.playing)this.session=null
         }else this.finish(m)
       })
@@ -122,7 +129,7 @@
       return bytes;
     }
 
-    wavPCM(buffer, mono = false) {
+    encodePCM(buffer, mono = false) {
       const size = buffer.length * (mono ? 3 : 6);
       const bytes = new Uint8Array(size + size % 2);
       const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l;
@@ -135,23 +142,40 @@
           bytes[o++] = b; bytes[o++] = b >> 8; bytes[o++] = b >> 16;
         }
       }
-      return new Blob([bytes]);
+      return bytes;
+    }
+
+    wavPCM(buffer, mono = false) {
+      return new Blob([this.encodePCM(buffer,mono)]);
     }
 
     wav(buffer, mono = false) {
       return new Blob([this.wavHeader(buffer.length,buffer.sampleRate,mono), this.wavPCM(buffer,mono)], {type: 'audio/wav'});
     }
 
-    async upload(b){
+    async upload(b,active=()=>true,progress=()=>{}){
       if(this.sources.has(b))return this.sources.get(b)
       if(!b)throw Error('Reopen the missing audio source.')
       const channels=b.numberOfChannels,key=crypto.randomUUID()
       if(b.sampleRate!==RATE||channels>2)throw Error('Use mono or stereo audio decoded at 48 kHz.')
-      await this.request('allocate',{key,frames:b.length,channels},(m,data)=>{
-        if(data.length!==channels*b.length)throw Error('Incorrect JUCE source buffer size.')
-        for(let i=0;i<channels;i++)data.set(b.getChannelData(i),i*b.length)
-      })
-      await this.request('commit',{key})
+      // The browser-only test host still implements the original one-shot
+      // protocol. Desktop uploads are bounded and keep the same cache key.
+      const step=window.kickfoxDiskPlayback?PACKET:b.length
+      try{
+        for(let pos=0;pos<b.length;pos+=step){
+          if(!active())throw new DOMException('Upload cancelled','AbortError')
+          const count=Math.min(step,b.length-pos)
+          await this.request('allocate',{key,frames:count,channels},(m,data)=>{
+            if(data.length!==channels*count)throw Error('Incorrect JUCE source buffer size.')
+            for(let i=0;i<channels;i++)data.set(b.getChannelData(i).subarray(pos,pos+count),i*count)
+          })
+          await this.request('commit',{key,total:b.length})
+          progress(pos+count)
+        }
+      }catch(e){
+        if(window.kickfoxDiskPlayback)await this.request('dropUpload')
+        throw e
+      }
       this.sources.set(b,key)
       return key
     }
@@ -182,7 +206,7 @@
             if(mix){
               for(const t of mix.tracks){
                 if(this.session!==s||s.mix!==mix)break
-                t.media=await this.upload(t.media)
+                t.media=await this.upload(t.media,()=>this.session===s)
               }
               if(this.session!==s||s.mix!==mix)continue
               const args={mix,loop:s.loop}
@@ -267,48 +291,18 @@
     devices(){return this.request('devices')}
     device(name){return this.request('device',{name})}
 
-    // The offline worker owns its own files. Never populate the playback
-    // cache or queue a second packet while one is still being written.
+    // Reuse immutable cached sources for playback, analysis and export.
     async renderExport(input,signal,progress){
       const mix=this.snapshot({...input,monitor:0}),total=frames(this.duration(input))
       if(!total)throw Error('Add audio before exporting a mix.')
-      const sources=new Map()
-      let size=0
-      for(const t of mix.tracks){
-        const b=t.media
-        if(!b||b.sampleRate!==RATE||b.numberOfChannels>2)throw Error('Check the source audio before exporting.')
-        if(!sources.has(b)){
-          sources.set(b,crypto.randomUUID())
-          size+=b.length
-        }
-        t.media=sources.get(b)
-      }
       const result=this.renderQueue.then(async()=>{
         signal.throwIfAborted()
         const cancel=()=>this.request('diskCancel').catch(this.report)
         signal.addEventListener('abort',cancel,{once:true})
         try{
-          let sent=0
-          for(const [b,key] of sources){
-            const channels=b.numberOfChannels
-            for(let pos=0;pos<b.length;pos+=PACKET){
-              signal.throwIfAborted()
-              const count=Math.min(PACKET,b.length-pos)
-              await this.request('diskAllocate',{frames:count,channels},(m,data)=>{
-                if(data.length!==channels*count)throw Error('Incorrect export block size.')
-                for(let ch=0;ch<channels;ch++)data.set(b.getChannelData(ch).subarray(pos,pos+count),ch*count)
-              })
-              signal.throwIfAborted()
-              await this.request('diskWrite',{key,total:b.length})
-              sent+=count
-              progress('Preparing temporary audio',sent/size)
-            }
-          }
           const meter=KFMeter.stream(total),parts=[this.wavHeader(total,RATE)]
           let done=0
-          while(done<total){
-            signal.throwIfAborted()
-            const b=await this.request('diskNext',done?{}:{mix},(m,data)=>{
+          const next=()=>this.request('diskNext',done?{}:{mix},(m,data)=>{
               const n=m.frames
               if(m.channels!==2||n!==Math.min(PACKET,total-done)||data.length!==2*n)
                 throw Error('Unexpected disk render length or channel count.')
@@ -316,11 +310,30 @@
               block.getChannelData(0).set(data.subarray(0,n))
               block.getChannelData(1).set(data.subarray(n))
               return block
-            })
+          })
+          // Post the first request before the cache can be pruned. Once
+          // native has the snapshot it owns the files for the whole job.
+          const first=await this.enqueue(async()=>{
+            const size=mix.tracks.reduce((sum,t)=>sum+(t.media?.length||0),0)
+            let sent=0
+            for(const t of mix.tracks){
+              signal.throwIfAborted()
+              const source=t.media
+              t.media=await this.upload(source,()=>!signal.aborted,n=>
+                progress('Preparing temporary audio',(sent+n)/size))
+              sent+=source.length
+            }
+            signal.throwIfAborted()
+            return {output:next()}
+          })
+          while(done<total){
+            const b=await (done?next():first.output)
+            signal.throwIfAborted()
             meter.add(b)
             parts.push(this.wavPCM(b))
             done+=b.length
             progress('Mixing and checking peaks',done/total)
+            signal.throwIfAborted()
           }
           signal.throwIfAborted()
           return {stats:meter.finish(),blob:new Blob(parts,{type:'audio/wav'})}

@@ -12,7 +12,9 @@ The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. 
 2. Pause at the desired start. Open the red **Record inputs** control or **Tools → Record inputs**. Select the input, then arm up to eight different channels from a single interface. With ASIO the input and output use the same driver.
 3. Select **Start recording**. Watch the input meters and stop before clipping. **Stop and keep** creates one aligned mono track per armed input. Undo removes the take as a group. Use **Discard** to reject it. Save the project to keep the audio.
 
-Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. One take uses up to 128 MiB of sample memory, further limited by project capacity and remaining time on the timeline. A device interruption stops capture and Studio attempts to keep complete frames.
+Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. A background writer saves each input to a temporary file. The recording limit depends on the remaining timeline and the project's 320 MiB media budget. Leave room for temporary 32-bit audio in addition to the 24-bit project files.
+
+If the device disconnects, the writer falls behind or the disk fills up, Studio stops recording. When usable audio remains, choose **Keep partial take** to preserve the complete frames shared by all inputs or **Discard** to remove them. The temporary recording is deleted on process exit. Finish and save a take before closing Studio.
 
 ## Build a part
 

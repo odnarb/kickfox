@@ -2,9 +2,11 @@
 #include "Capture.h"
 #ifdef KICKFOX_DEVICE_TESTS
 #include "Output.h"
+#include "DiskPlayback.h"
 #include <windows.h>
 #endif
 #include <iostream>
+#include <chrono>
 
 namespace {
 using namespace kf;
@@ -77,17 +79,122 @@ void captureTest() {
     b[10] = -2.f;
     a[0] = b[0] = 1.f;
     require(take.push(inputs, 2, 512) && take.full(), "Last partial block");
-    auto audio = take.finish();
-    require(audio->getNumSamples() == 1000 && audio->getSample(0,511) == .25f &&
-            audio->getSample(1,511) == -.5f && audio->getSample(0,512) == 1.f &&
-            audio->getSample(1,512) == 1.f && audio->getSample(1,522) == -1.f,
+    require(take.finish() == 1000, "Final block exceeded take length");
+    float left[12], right[12];
+    take.read(0, 511, left, 12);
+    take.read(1, 511, right, 12);
+    require(left[0] == .25f && right[0] == -.5f && left[1] == 1.f &&
+            right[1] == 1.f && right[11] == -1.f,
             "Multitrack alignment and clipping");
     Capture shortTake(2, 4096);
     require(shortTake.push(inputs, 2, 512), "Short capture");
-    auto trimmed = shortTake.finish();
-    require(trimmed->getNumSamples() == 512 && trimmed->getSample(1,10) == -1.f,
-            "Early stop should keep valid samples only");
+    require(shortTake.finish() == 512, "Early stop should keep valid samples only");
+    shortTake.read(1, 10, right, 1);
+    require(right[0] == -1.f, "Early stop did not drain");
     std::cout << "Multitrack alignment, meter and capture bounds passed.\n";
+}
+
+// The opt-in device timing probe also uses this sink to avoid writing input.
+struct Discard final : Capture::Channel {
+    bool append(const float*, int) noexcept override { return true; }
+    bool read(int, float*, int) override { return false; }
+};
+std::unique_ptr<Capture::Channel> discardChannel() { return std::make_unique<Discard>(); }
+
+void diskCaptureTest() {
+    auto rejects = [](auto fn) {
+        try { fn(); }
+        catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    constexpr int block = 4093, total = 3 * Capture::queueFrames + 731;
+    {
+        Capture eight(8, rate);
+        juce::AudioBuffer<float> data(8, rate);
+        for (int ch = 0; ch < 8; ++ch) {
+            auto* plane = data.getWritePointer(ch);
+            for (int i = 0; i < rate; ++i) plane[i] = (ch * rate + i) / float(8 * rate);
+        }
+        for (int i = 0; i < rate; i += 480) {
+            const float* inputs[8];
+            for (int ch = 0; ch < 8; ++ch) inputs[ch] = data.getReadPointer(ch, i);
+            require(eight.push(inputs, 8, 480), "Eight-channel recording failed");
+        }
+        require(eight.finish() == rate, "Eight-channel length changed");
+        std::vector<float> result(rate);
+        for (int ch = 0; ch < 8; ++ch) {
+            eight.read(ch, 0, result.data(), rate);
+            require(std::equal(result.begin(), result.end(), data.getReadPointer(ch)), "Input order changed");
+        }
+    }
+    float a[block], b[block];
+    const float* inputs[]{a, b};
+    Capture take(2, Capture::maxSamples / 2);
+    require(rejects([&]{ take.read(0, 0, a, 1); }), "Read during recording");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (int i = 0; i < total; i += block) {
+        while (i - take.saved() > Capture::queueFrames / 2) {
+            require(!take.failed() && std::chrono::steady_clock::now() < deadline, "Disk writer stalled");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (int n = 0; n < block; ++n) {
+            a[n] = (i+n) / float(total);
+            b[n] = -a[n];
+        }
+        require(take.push(inputs, 2, std::min(block, total-i)), "FIFO rejected valid input");
+    }
+    require(take.saved() > 2 * Capture::queueFrames && take.finish() == total, "No live disk progress");
+    for (int i = 0; i < total; i += block) {
+        const int count = std::min(block, total-i);
+        take.read(1, i, b, count);
+        take.read(0, i, a, count);
+        for (int n = 0; n < count; ++n)
+            require(a[n] == (i+n) / float(total) && b[n] == -a[n], "FIFO wrap changed samples");
+    }
+    require(rejects([&]{ take.read(0, total-1, a, 2); }) &&
+            rejects([&]{ take.read(1, 0, b, Capture::packet+1); }) &&
+            rejects([&]{ take.read(2, 0, a, 1); }), "Unbounded disk read");
+    static std::atomic<bool> blocked;
+    blocked = true;
+    struct SlowDisk final : Capture::Channel {
+        bool append(const float*, int) noexcept override {
+            while (blocked) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return true;
+        }
+        bool read(int, float*, int) override { return false; }
+    };
+    Capture slow(1, total, []() -> std::unique_ptr<Capture::Channel> {
+        return std::make_unique<SlowDisk>();
+    });
+    bool accepted = true;
+    for (int i = 0; i < Capture::queueFrames; i += 480)
+        accepted &= slow.push(inputs, 1, 480);
+    const bool overran = !slow.push(inputs, 1, 480);
+    blocked = false;
+    require(accepted && overran && slow.failed() && !slow.push(inputs, 1, block) &&
+            slow.finish() == Capture::queueFrames,
+            "FIFO overflow should stop at the last accepted block");
+    struct FailsAfterOne final : Capture::Channel {
+        bool first = true;
+        bool append(const float*, int) noexcept override {
+            if (!first) return false;
+            first = false;
+            return true;
+        }
+        bool read(int, float*, int) override { return false; }
+    };
+    Capture failed(2, total, []() -> std::unique_ptr<Capture::Channel> {
+        return std::make_unique<FailsAfterOne>();
+    });
+    std::vector<float> zero(5000);
+    const float* silent[]{zero.data(), zero.data()};
+    require(failed.push(silent, 2, 5000) && failed.finish() == 4096 && failed.failed() &&
+            failed.warning().isNotEmpty(), "Write failure did not preserve the complete prefix");
+    {
+        Capture discard(2, total);
+        require(discard.push(inputs, 2, block), "Cancellation setup failed");
+    }
+    std::cout << "Live disk recording, wraps, drain, bounded reads, cancellation and partial failures passed.\n";
 }
 
 #ifdef KICKFOX_DEVICE_TESTS
@@ -120,7 +227,7 @@ void inputProbe() {
     const auto name = type->getDeviceNames(true)[type->getDefaultDeviceIndex(true)];
     require(name.isNotEmpty(), "No default input available.");
     Transport t;
-    Output output(t);
+    Output output(t, discardChannel);
     juce::var result(new juce::DynamicObject);
     auto settings = juce::JSON::parse(R"({"op":"configureAudio","buffer":0,"asio":false})");
     settings.getDynamicObject()->setProperty("input", name);
@@ -138,10 +245,9 @@ void inputProbe() {
         output.command(status, *result.getDynamicObject(), false);
         require(!(bool)result["interrupted"], "Input interrupted.");
         if ((bool)result["full"]) {
-            auto take = output.stopRecording();
-            const int frames = take->getNumSamples();
-            take->clear();
-            take.reset();
+            output.command(juce::JSON::parse(R"({"op":"recordStop"})"), *result.getDynamicObject(), false);
+            const int frames = (int)result["frames"];
+            output.close();
             require(frames == 48000, "Wrong input length.");
             std::cout << "Discarded 48000 input frames. Driver input latency "
                       << (int)result["inputLatency"]/48.0 << " ms.\n";
@@ -169,8 +275,21 @@ void silentProbe(bool asio) {
         output.command(config, *result.getDynamicObject(), false);
     }
     output.open();
-    Session silence;
-    silence.end = 48000;
+    DiskPlayback cache;
+    auto file = std::make_shared<DiskSource>(rate, 2);
+    std::vector<float> zero(2 * rate);
+    file->append(zero.data(), rate);
+    const auto mix = juce::JSON::parse(R"({
+        "mix":{"tracks":[{"media":"pcm","id":"silent","start":0,"in":0,"out":1,
+        "fadeIn":0,"fadeOut":0,"gain":0,"mute":false,"solo":false,"pan":0,
+        "low":0,"mid":0,"high":0,"compress":0,"space":0}],
+        "master":0,"monitor":0,"limit":false}})");
+    const auto silence = cache.prepare(mix, {{"pcm",file}}, 0);
+    const auto pending = GetTickCount64();
+    while (!silence.pages->prepare(0, 1, true)) {
+        require(GetTickCount64() - pending < 3000, "Could not prime disk silence.");
+        Sleep(2);
+    }
     t.submit(silence, 1, 0);
     Meter m;
     const auto start = GetTickCount64();
@@ -182,7 +301,7 @@ void silentProbe(bool asio) {
         }
         require(!output.failed(), "Output was interrupted.");
         if (t.poll(m)) {
-            require(m.left == 0 && m.right == 0, "Expected silence");
+            require(!m.failed && !m.buffering && m.left == 0 && m.right == 0, "Disk silence stalled");
             if (m.frame == silence.end && !m.playing) {
                 output.command(settings, *result.getDynamicObject(), false);
                 std::cout << result["driver"].toString() << " processed 48000 silent stereo frames. "
@@ -204,6 +323,7 @@ int main(int argc, char** argv) {
         if (argc == 1) {
             transportTest();
             captureTest();
+            diskCaptureTest();
 #ifdef KICKFOX_DEVICE_TESTS
             deviceTest();
 #endif
