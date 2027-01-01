@@ -57,6 +57,16 @@ Audio, file paths and track names stay out of these tool responses. Your typed m
 
 A changed mix requires a fresh revision from `get_session`. Retry an identical proposal with its original ID. A duplicate acknowledges the earlier request without staging it again. Use a new ID for a new proposal or a fresh audition after dismissal.
 
+### Mixer parameters
+
+For [advanced processing](README.md#mixer-processing), include only the settings to change. The preview, section tools and proposal use the same absolute values. Omitted settings keep the current sound.
+
+- Track EQ uses `low`, `mid`, `high` in dB, `lowHz`, `midHz`, `highHz` in Hz and `lowQ`, `midQ`, `highQ` for shape.
+- A track edit with `threshold` (dB), `ratio`, `attack` or `release` (ms) selects adjustable compression. Defaults are −18 dB, 4:1, 10 ms and 100 ms. `compress` is the blend in percent. A zero blend leaves the channel dry.
+- On `master`, `ceiling` (dBTP) selects true-peak limiting. Use `limit` to enable it. Set `limiterRelease` (ms) with a ceiling or on a master that already has one. If a reviewer excludes the ceiling, release stays inactive until a ceiling is selected.
+
+Each setting appears separately in review. Removing the last adjustable compression parameter or the limiter ceiling restores the classic processor. Switching algorithms can change sound even if a proposed number matches the displayed default.
+
 ## Read a section
 
 Try “Measure 17–18 seconds, compare the two clips for bass cancellation and check how a one-second crossfade would change the same passage. Leave the mix unchanged.”

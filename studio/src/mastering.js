@@ -52,7 +52,7 @@
     const heard=initial.tracks.filter(t=>!t.mute&&(!solos||t.solo))
     panel.innerHTML='<div class="kfSource"><b>Working mix · '+fmt(dur(initial))+'</b>'+
       '<span>'+heard.length+' audible · '+solos+' solo · '+muted+' muted</span>'+
-      '<span>Peak guard '+(initial.limit?'on':'off')+'</span></div>'+
+      '<span>'+(initial.limit?guardLabel(initial):'Peak guard off')+'</span></div>'+
       '<div class="kfReadings">'+
       reading('Integrated loudness',before.lufs,'LUFS','masterLUFS')+
       reading('Sample peak',before.peak<=-120?null:before.peak,'dBFS','masterSample')+

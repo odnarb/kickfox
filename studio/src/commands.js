@@ -8,18 +8,26 @@
     gain:[-60,12], pan:[-1,1], low:[-12,12], mid:[-12,12], high:[-12,12],
     compress:[0,100], space:[0,100], fadeIn:[0,1200], fadeOut:[0,1200]
   };
-  const controls = Object.keys(bounds);
-  const numbers = Object.fromEntries(controls.map(k => [k, {
-    type:'number',minimum:bounds[k][0],maximum:bounds[k][1]
-  }]));
+  const optional = {
+    lowHz:[30,500], midHz:[100,12000], highHz:[2000,20000], lowQ:[.3,4], midQ:[.3,4], highQ:[.3,4],
+    threshold:[-60,0], ratio:[1,20], attack:[.1,100], release:[10,1000]
+  };
+  const limiter = {ceiling:[-12,0], limiterRelease:[10,1000]};
+  const controls = [...Object.keys(bounds),...Object.keys(optional)];
+  const masterControls = ['gain','limit',...Object.keys(limiter)];
+  const ranges = {...bounds,...optional,...limiter};
+  const numbers = fields => Object.fromEntries(Object.entries(fields).map(([k,[minimum,maximum]]) =>
+    [k,{type:'number',minimum,maximum}]));
+  const settings = (item,fields) => Object.fromEntries(Object.keys(fields)
+    .filter(k=>Number.isFinite(item[k])).map(k=>[k,num(item[k])]));
   const object = (properties,required=Object.keys(properties)) =>
     ({type:'object',additionalProperties:false,properties,required});
   const revision = {type:'string',pattern:token.source};
-  const masterEdit = {...object({track:{const:'master'},gain:numbers.gain,limit:{type:'boolean'}},['track']),minProperties:2};
-  const trackEdit = {...object({track:{type:'string',pattern:trackID.source,not:{const:'master'}},...numbers},['track']),minProperties:2};
+  const masterEdit = {...object({track:{const:'master'},...numbers({gain:bounds.gain,...limiter}),limit:{type:'boolean'}},['track']),minProperties:2};
+  const trackEdit = {...object({track:{type:'string',pattern:trackID.source,not:{const:'master'}},...numbers({...bounds,...optional})},['track']),minProperties:2};
   const edits = {type:'array',minItems:1,maxItems:65,items:{oneOf:[trackEdit,masterEdit]}};
   const metrics = 'Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.';
-  const editUnits = 'Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit.';
+  const editUnits = 'Use one absolute edit per stable track ID. Gain and EQ use dB, optional band Hz and Q set frequency and shape, pan is -1 to +1, compress and space use percent, fades use seconds. Any threshold (dB), ratio, attack or release (ms) selects stereo linked compression with compress as blend. Master accepts gain, boolean limit, ceiling (dBTP, selects true peak limiting) and limiterRelease (ms, requires ceiling). Preserve legacy modes unless requested.';
   const channel={type:'string',pattern:trackID.source};
   const time={type:'number',minimum:0,maximum:1200.001};
   const interval={revision,start:time,end:time};
@@ -122,7 +130,7 @@
   function publicSession({mix,revision,selection,range,loop}) {
     const tracks=mix.tracks.map(t=>({
       id:t.id, role:role(t.name), start:t.start, in:t.in, out:t.out, end:end(t),
-      ...Object.fromEntries(controls.map(k=>[k,num(t[k]) ?? 0])),
+      ...Object.fromEntries(Object.keys(bounds).map(k=>[k,num(t[k]) ?? 0])),...settings(t,optional),
       mute:!!t.mute, solo:!!t.solo, stats:sourceStats(t.stats)
     }));
     const d=duration(mix);
@@ -130,7 +138,7 @@
       && range[0]>=0 && range[1]>=range[0] && range[1]<=d+2/48000;
     return {revision,selection:tracks.some(t=>t.id===selection) ? selection : null,
       range:validRange ? [range[0],range[1]] : [0,d],loop:!!loop&&validRange,
-      duration:d,master:{gain:num(mix.master) ?? 0,limit:!!mix.limit},tracks};
+      duration:d,master:{gain:num(mix.master) ?? 0,limit:!!mix.limit,...settings(mix,limiter)},tracks};
   }
 
   // Normalize both object key order and the order of independent channel edits
@@ -145,13 +153,13 @@
       const key=item.track;
       check(!seen.has(key) && Object.keys(item).length>=2,'INVALID_EDIT');
       seen.add(key);
-      const fields=key==='master' ? ['gain','limit'] : controls;
+      const fields=key==='master' ? masterControls : controls;
       check(Object.keys(item).every(k=>k==='track' || fields.includes(k)),'INVALID_EDIT');
       const e={track:key};
       for (const k of fields) {
         if (!Object.hasOwn(item,k)) continue;
         const v=item[k];
-        check(k==='limit' ? typeof v==='boolean' : Number.isFinite(v) && v>=bounds[k][0] && v<=bounds[k][1],'INVALID_EDIT');
+        check(k==='limit' ? typeof v==='boolean' : Number.isFinite(v) && v>=ranges[k][0] && v<=ranges[k][1],'INVALID_EDIT');
         e[k]=v;
       }
       out.push(e);
@@ -175,9 +183,9 @@
     const changes=[];
     for (const e of edits) {
       const master=e.track==='master', i=ids.get(e.track);
-      const read=m=>master ? {gain:m.master,limit:!!m.limit} : m.tracks[i];
+      const read=m=>master ? {gain:m.master,limit:!!m.limit,ceiling:m.ceiling,limiterRelease:m.limiterRelease} : m.tracks[i];
       const before=read(mix), after=read(p.mix), diff={track:e.track};
-      for(const k of master ? ['gain','limit'] : controls)
+      for(const k of master ? masterControls : controls)
         if (after[k] !== before[k]) diff[k]=after[k];
       if (Object.keys(diff).length>1) changes.push(diff);
     }

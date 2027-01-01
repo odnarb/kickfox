@@ -6,7 +6,7 @@ function viewport(){
   if(!views.has(project))views.set(project,{timeline:0,bank:0,rack:0})
   return views.get(project)
 }
-const axes=[['low',150,'Low'],['mid',1000,'Mid'],['high',6000,'High']]
+const axes=[['low','Low'],['mid','Mid'],['high','High']]
 function setWorkspace(view){
   if(!['arrange','mix'].includes(view)||workspace===view)return
   if(knobDrag||liveEdit||curveDrag||drag)return tip('Finish the current edit first.')
@@ -46,6 +46,7 @@ function updateWorkspace(){
   }else {meterNodes=[];$('#console').replaceChildren()}
 }
 function selectMixer(k){
+  if(viewport().processor==='limiter')viewport().processor=''
   mixerTrack=k
   if(!frozen()){selection=k;drawAside()}
   viewport().rackHidden=false
@@ -66,13 +67,13 @@ function strip(track,i,locked,solo){
   const title=master?'Master':track.name,tone=master?'var(--ink)':trackColor(track),key=master?'master':track.id
   const status=master?'':track.mute?'Muted':solo&&!track.solo?'Solo off':''
   const parts=master?
-    '<div class="busHeader">'+icon('headphones',17)+'<b>Master</b></div><div class="guard" title="Soft clip · −1 dBFS ceiling"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">'+icon('shield-check',16)+'Guard</label></div>':
+    '<div class="busHeader">'+icon('headphones',17)+'<b>Master</b></div><div class="guard" title="'+guardLabel(audible())+'"><input id="limit" aria-label="Master peak guard" type="checkbox" '+(audible().limit?'checked ':'')+locked+'><label for="limit">'+icon('shield-check',16)+'Guard</label></div>':
     '<button class="stripSelect" data-act="openChannel" aria-pressed="'+(mixerTrack===key)+'" title="Edit '+esc(title)+'"><small>'+z(i+1)+'</small>'+icon(channelIcon(track),17)+'<b>'+esc(title)+'</b></button>'+
     '<div class="row switches">'+btn('mute','','M','',track.mute?'Unmute '+title:'Mute '+title,'aria-pressed="'+track.mute+'" '+locked)+btn('solo','','S','',track.solo?'Unsolo '+title:'Solo '+title,'aria-pressed="'+track.solo+'" '+locked)+'</div>'
   const [min,max,step]=bounds[field]
   const scale=[12,6,0,-6,-12,-18,-24,-36,-48,-60].map(v=>'<span style="top:'+(max-v)*100/(max-min)+'%">'+(v>0?'+':'')+v+'</span>').join('')
   return '<section class="strip '+(master?'bus':mixerTrack===key?'lit':'')+'" data-track="'+esc(key)+'" aria-label="'+esc(title)+'" style="--tone:'+tone+'">'+parts+
-    '<div class="trimSpace">'+(master?'<div class="stereoStatus">'+icon('audio-lines',26)+'<small>Stereo</small></div>':dial('pan',track.pan,locked))+'</div>'+
+    '<div class="trimSpace">'+(master?'<button class="stereoStatus" data-act="limiter" title="Master limiter settings" aria-label="Master limiter settings">'+icon('sliders-horizontal',19)+'<small>Limiter</small></button>':dial('pan',track.pan,locked))+'</div>'+
 
     '<div class="faderArea"><div class="scale" aria-hidden="true">'+scale+'</div><div class="fader"><input type="range" orient="vertical" aria-orientation="vertical" min="'+min+'" max="'+max+'" step="'+step+'" data-param="'+field+'" value="'+gain+'" aria-valuetext="'+pretty(field,gain)+'" aria-label="'+esc(title)+' gain" '+locked+'></div>'+
     '<div class="VU"><div><i></i></div>'+(master?'<div><i></i></div>':'')+'</div></div>'+
@@ -80,22 +81,20 @@ function strip(track,i,locked,solo){
     '<div class="channelPeak" data-status="'+status+'" title="Peak · dBFS">'+(status||'−∞ dBFS')+'</div></section>'
 }
 function processor(track,index,locked){
+  if(viewport().processor)return detailedProcessor(viewport().processor,track,locked)
   function slider(key,title,detail=''){
     const [min,max,step]=bounds[key],val=track[key],formatted=pretty(key,val)
     return '<label class="rackField"><span>'+title+'</span>'+(detail?'<small>'+detail+'</small>':'')+
       '<input type="range" data-param="'+key+'" aria-label="'+esc(title+' '+detail).trim()+'" aria-valuetext="'+formatted+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" '+locked+'>'+
       '<output>'+formatted+'</output></label>'
   }
-  const bands=axes.map(([key,hz,name])=>slider(key,name,hz>=1000?hz/1000+' kHz':hz+' Hz')).join('')
+  const bands=axes.map(([key,name])=>slider(key,name,bandLabel(track,key))).join('')
   return '<div class="rack" data-track="'+esc(track.id)+'" style="--tone:'+trackColor(track)+'">'+
     '<div class="rackTitle">'+icon(channelIcon(track),20)+'<h2 title="'+esc(track.name)+'">'+esc(track.name)+'</h2><small>/ &nbsp;Channel '+z(index+1)+'</small><div class="grow"></div>'+
     btn('resetChannel','rotate-ccw','Reset','line','Reset EQ, compression and room',locked)+'</div>'+
-    '<div class="rackSection"><div class="row"><h3>Equalizer</h3><div class="grow"></div>'+
-    '<button class="plotLabel" type="button" title="Show relative source energy behind the EQ curve" aria-pressed="'+!!viewport().spectrum+'">'+icon('chart-no-axes-combined',15)+'Spectrum</button>'+
-    '<button class="flatEQ" title="Set all three EQ bands to 0 dB" type="button" '+locked+'>Flat EQ</button></div>'+
-    '<div class="response"><canvas id="curve" aria-label="EQ gain in decibels at 150 Hz, 1 kHz and 6 kHz" role="img"></canvas></div>'+
+    '<div class="rackSection">'+eqDisplay(locked,false)+
     '<small class="curveCaption">EQ response · dB / Hz</small><div class="rackDials">'+bands+'</div></div>'+
-    '<div class="rackFloor"><h3>Dynamics &amp; space</h3><div class="rackDials">'+slider('compress','Compression')+slider('space','Room send')+'</div></div></div>'
+    '<div class="rackFloor"><div class="row">'+processorButton('compressor','Compressor')+reductionReadout()+'</div><div class="rackDials">'+slider('compress','Blend')+slider('space','Room send')+'</div></div></div>'
 }
 $('#console').addEventListener('click',e=>{
   const toggle=e.target.closest('.plotLabel')
@@ -156,7 +155,8 @@ function mixerLayout(focused){
   updateBank()
   drawCurve(audible().tracks.find(t=>t.id===mixerTrack))
 }
-function animateConsole(peaks){
+function animateConsole(peaks,now){
+  updateReduction(peaks,now)
   // Use the JUCE amplitudes and the same linear dB scale as the fader.
   for(const {key,bus,info,bars} of meterNodes){
     const [min,max]=bounds[bus?'master':'gain']
@@ -226,25 +226,22 @@ function drawCurve(t){
   const w=canvas.clientWidth,h=canvas.clientHeight,pr=Math.min(2,devicePixelRatio||1),ctx=canvas.getContext('2d')
   canvas.width=w*pr;canvas.height=h*pr;ctx.scale(pr,pr)
   const left=w<365?32:42,right=w-24,top=19,bottom=h-36
-  const x=f=>Math.log10(f/20)/3*(right-left)+left,y=v=>top+(12-v)/24*(bottom-top)
-  const n=240,freq=Float32Array.from({length:n+1},(_,j)=>20*1000**(j/n)),g=new Float32Array(n+1)
-  for(let i=0;i<3;i++){
-    const filt=new BiquadFilterNode(engine.ctx,{type:['lowshelf','peaking','highshelf'][i],frequency:axes[i][1],Q:1,gain:t[axes[i][0]]})
-    const amp=new Float32Array(n+1)
-    filt.getFrequencyResponse(freq,amp,new Float32Array(n+1))
-    amp.forEach((v,j)=>g[j]+=db(v))
-  }
+  const n=360,freq=Float32Array.from({length:n+1},(_,j)=>20*1000**(j/n)),response=eqResponse(t)
+  const g=freq.map(response)
+  // Resonant shelves and overlapping bands can exceed a single gain control.
+  const extent=6*Math.max(2,Math.ceil((Math.max(...g.map(Math.abs))-.01)/6))
+  const x=f=>Math.log10(f/20)/3*(right-left)+left,y=v=>top+(extent-v)/(2*extent)*(bottom-top)
   function rule(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
   ctx.fillStyle='#b1bdc9';ctx.font=(w<365?'11px ':'12px ')+getComputedStyle(canvas).getPropertyValue('--mono').trim()
   ctx.strokeStyle='#1d2630'
   for(const base of [10,100,1000])for(let i=2;i<10;i++)rule(x(base*i),top,x(base*i),bottom)
-  for(let a of [12,6,0,-6,-12]){
+  for(let a of [extent,extent/2,0,-extent/2,-extent]){
     ctx.strokeStyle=a===0?'#566371':'#2d373f'
     ctx.textAlign='right';ctx.fillText((a>0?'+':'')+a,left-8,y(a)+3);rule(left,y(a),right,y(a))
   }
   ctx.strokeStyle='#2d373f'
   for(let f of [20,50,100,200,500,1000,2000,5000,10000,20000]){
-    rule(x(f),y(12),x(f),y(-12))
+    rule(x(f),top,x(f),bottom)
     if(w<400&&[20,100,500,2000,10000].includes(f))continue
     ctx.textAlign='center';ctx.fillText(f<1000?f:f/1000+'k',x(f),bottom+16)
   }
@@ -252,7 +249,7 @@ function drawCurve(t){
   if(viewport().spectrum){
     const data=spectrum(t)
     ctx.beginPath();ctx.moveTo(left,bottom)
-    data.forEach((v,i)=>ctx.lineTo(x(20*1000**(i/(data.length-1))),y(-12+v*21)))
+    data.forEach((v,i)=>ctx.lineTo(x(20*1000**(i/(data.length-1))),y(extent*(v*1.75-1))))
     ctx.lineTo(right,bottom);ctx.fillStyle='#aab6c435';ctx.fill()
   }
   ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip()
@@ -262,10 +259,12 @@ function drawCurve(t){
   ctx.lineTo(right,y(0));ctx.lineTo(left,y(0));ctx.fillStyle=tone+'26';ctx.fill()
   ctx.restore()
   ctx.strokeStyle=tone;ctx.lineWidth=2
-  canvas.dbPerPixel=24/(bottom-top)
+  canvas.dbPerPixel=2*extent/(bottom-top)
+  canvas.octavesPerPixel=Math.log2(1000)/(right-left)
   canvas.anchors=[]
-  axes.forEach(([k,f],j)=>{
-    const xx=x(f),yy=y(g[Math.round(n*Math.log10(f/20)/3)])
+  axes.forEach(([k])=>{
+    const f=t[k+'Hz']??fxDefaults[k+'Hz']
+    const xx=x(f),yy=y(response(f))
     canvas.anchors.push({x:xx,y:yy,key:k,ratio:k==='mid'?1:.5})
     ctx.beginPath();ctx.arc(xx,yy,5,0,Math.PI*2);ctx.fillStyle='#101418';ctx.fill();ctx.stroke()
   })
@@ -302,19 +301,32 @@ $('#console').addEventListener('pointerdown',e=>{
   e.preventDefault()
   if(e.detail>1)return changeControl(el,0,true)
   e.target.setPointerCapture(e.pointerId)
-  curveDrag={el,id:e.pointerId,start:e.clientY,origin:+el.value,dbPerPixel:e.target.dbPerPixel/a.ratio}
+  const key=a.key+'Hz',track=mix.tracks.find(t=>t.id===mixerTrack)
+  curveDrag={el,id:e.pointerId,start:e.clientY,origin:+el.value,dbPerPixel:e.target.dbPerPixel/a.ratio,
+    key,hz:track[key]??fxDefaults[key],x:e.clientX,scale:e.target.octavesPerPixel}
 })
 $('#console').addEventListener('pointermove',e=>{
   const t=curveDrag
   if(!t){
     if(e.target.id==='curve'){
       const a=eqPoint(e)
-      e.target.style.cursor=a?'ns-resize':'default'
-      e.target.title=a?names[a.key]+' · Drag vertically to adjust gain':'Frequency (Hz) and EQ response (dB)'
+      e.target.style.cursor=a?'move':'default'
+      e.target.title=a?names[a.key]+' · Drag for frequency and gain. Shift for precision.':'Frequency (Hz) and EQ response (dB)'
     }
     return
   }
-  if(t.id===e.pointerId)changeControl(t.el,t.origin+(t.start-e.clientY)*t.dbPerPixel/(e.shiftKey?5:1))
+  if(t.id!==e.pointerId||frozen())return
+  const dx=e.clientX-t.x,fine=e.shiftKey?5:1
+  if(Math.abs(dx)>2||t.moved){
+    t.moved=true
+    liveEdit??=copy(mix)
+    const item=liveEdit.tracks.find(o=>o.id===mixerTrack)
+    item[t.key]=clamp(Math.round(t.hz*2**(dx*t.scale/fine)),...bounds[t.key])
+    reflectControl(t.key,item[t.key])
+    const label=t.el.closest('.rackField')?.querySelector('small')
+    if(label)label.textContent=bandLabel(item,t.el.dataset.param)
+  }
+  changeControl(t.el,t.origin+(t.start-e.clientY)*t.dbPerPixel/fine)
 })
 window.addEventListener('pointerup',e=>{
   if(curveDrag?.id!==e.pointerId)return

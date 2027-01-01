@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def exercise(source, folder, measure, playback, interrupt=False):
+def exercise(source, folder, measure, playback, interrupt=False, processors=False):
     if measure:
         import psutil  # Optional for measuring the entire WebView2 process tree.
     exe = folder / source.name
@@ -30,6 +30,7 @@ def exercise(source, folder, measure, playback, interrupt=False):
     for phase in phases:
         terminate = phase in ("save", "partial", "flushed")
         script = check.replace("TEST_PHASE", repr(phase)).replace("TEST_PLAYBACK", str(playback).lower())
+        script = script.replace("TEST_PROCESSORS", str(processors).lower())
         exe.with_suffix(".html").write_text(
             page.replace("</body>", "<script>" + script + "</script></body>"), encoding="utf-8")
         start = time.monotonic()
@@ -49,7 +50,7 @@ def exercise(source, folder, measure, playback, interrupt=False):
                             tree_peak = max(tree_peak, total)
                         except psutil.NoSuchProcess:
                             pass  # A renderer may exit between enumeration and sampling.
-                    if time.monotonic() - start > 65:
+                    if time.monotonic() - start > (125 if processors else 65):
                         raise TimeoutError(phase)
                     if terminate and marker.exists() and marker.stat().st_size == 5:
                         if marker.read_bytes() != b"saved" or not profile.is_dir():
@@ -95,10 +96,13 @@ if __name__ == "__main__":
     parser.add_argument("--measure", action="store_true", help="Sample private memory with psutil")
     parser.add_argument("--playback", action="store_true", help="Exercise disk transport on the simulated device")
     parser.add_argument("--interrupt", action="store_true", help="Kill Studio during two draft replacements")
+    parser.add_argument("--processors", action="store_true", help="Exercise all processors on the five-source project")
     args = parser.parse_args()
+    if args.interrupt and args.processors:
+        parser.error("--processors applies to the full project test only")
     root = tempfile.TemporaryDirectory(prefix="Kickfox-disk-")
     try:
-        exercise(args.exe.resolve(strict=True), Path(root.name), args.measure, args.playback, args.interrupt)
+        exercise(args.exe.resolve(strict=True), Path(root.name), args.measure, args.playback, args.interrupt, args.processors)
     finally:
         for attempt in range(20):
             try:

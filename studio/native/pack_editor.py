@@ -11,7 +11,7 @@ SRC = ROOT / "src"
 MODULES = (
     "native", "assistant", "analysis", "diagnostics", "app", "timeline", "sessions",
     "instruments", "composer", "recording", "production", "panels",
-    "commands", "console", "link", "chat", "mastering", "caption", "ui",
+    "commands", "console", "processors", "link", "chat", "mastering", "caption", "ui",
 )
 
 

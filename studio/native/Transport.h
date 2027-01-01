@@ -9,9 +9,8 @@ namespace kf {
 constexpr int rate = 48000;
 // Implementations may only copy already prepared samples on the device
 // thread. Zero asks the transport to hold its place, negative signals failure.
-struct PlaybackPages {
-    virtual ~PlaybackPages() = default;
-    virtual int prepare(int frame, int count, bool prioritize) noexcept = 0;
+struct PlaybackPages : MixPages {
+    int prepare(int frame, int count, bool prioritize) noexcept override = 0;
 };
 struct Session {
     Mix mix;
@@ -20,11 +19,10 @@ struct Session {
     std::shared_ptr<PlaybackPages> pages;
 };
 
-struct Meter {
+struct Meter : MixMeters {
     int revision = 0, frame = 0;
     bool playing = false, buffering = false, failed = false;
     float left = 0, right = 0;
-    std::array<float, 64> peaks {};
 };
 
 // One message-thread producer, one audio callback. All voice construction,
@@ -45,7 +43,7 @@ private:
         int revision, frame, end, a, b;
         bool buffering = false, failed = false;
         std::atomic<bool> finished {false};
-        bool read(float*, float*, int, float*) noexcept;
+        bool read(float*, float*, int, MixMeters*) noexcept;
     };
     static constexpr int ramp = 192;
     std::vector<std::unique_ptr<Voice>> owned;

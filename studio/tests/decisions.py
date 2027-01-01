@@ -74,6 +74,44 @@ with sync_playwright() as pw:
     handle.click()
     expect(page.locator('#toast')).to_contain_text("conflicts")
     assert js("mixRevision")==previous
+    # Selection and per-control undo must restore absent fields, including after reload.
+    js("""proposalStart(KFGuide.parse(JSON.stringify({edits:[
+      {track:'T1',threshold:-18,midHz:1250,compress:20},
+      {track:'master',ceiling:-1,limiterRelease:120}
+    ]}),mix,selection),false)""")
+    expect(page.locator('.reviewList')).to_contain_text('legacy compression')
+    expect(page.locator('.reviewList')).to_contain_text('true peak limiting')
+    def review_index(key):
+        return js('key=>proposal.edits.findIndex(c=>c.key===key)',key)
+    threshold, ceiling, freq = map(review_index,['threshold','ceiling','midHz'])
+    for i in [threshold,ceiling]:
+        page.uncheck(f'[data-edit="{i}"]')
+    assert js("!('threshold' in proposal.mix.tracks[0]) && !('ceiling' in proposal.mix)")
+    expect(page.locator('.reviewList')).to_contain_text('Inactive until')
+    for i in [threshold,ceiling]:
+        page.check(f'[data-edit="{i}"]')
+    page.locator(f'[data-act=fineTune][data-index="{freq}"]').click()
+    page.fill('#f-adjust','1400')
+    action('tuneValue').click()
+    action('keep').click()
+    expect(page.locator('#status')).to_have_text('Draft saved')
+    page.reload()
+    page.wait_for_function("ready && project.passes?.[0]?.changes.some(c=>c.key==='threshold')")
+    action('decisions').click()
+    for i in [threshold,ceiling,freq]:
+        page.locator(f'[data-act=toggleOne][data-index="{i}"]').click()
+    assert js("!('threshold' in mix.tracks[0]) && !('midHz' in mix.tracks[0]) && !('ceiling' in mix) && mix.limiterRelease===120")
+    for i in [threshold,ceiling,freq]:
+        page.locator(f'[data-act=toggleOne][data-index="{i}"]').click()
+    assert js("mix.tracks[0].threshold===-18 && mix.tracks[0].midHz===1400 && mix.ceiling===-1")
+    assert js("""() => {
+      const restored=validPasses(JSON.parse(JSON.stringify(project.passes)))
+      const threshold=restored[0].changes.find(c=>c.key==='threshold')
+      return !Object.hasOwn(threshold,'before') && threshold.after===-18
+    }""")
+    js("""edit('Prepare demo',m=>{m.tracks[0].fadeIn=0;m.tracks[0].high=1;m.tracks[1].fadeIn=0})""")
+    js("foxfirePass(false)")
+    assert js("proposal.mix.tracks[0].threshold===-18 && proposal.mix.tracks[0].midHz===1400 && proposal.mix.ceiling===-1 && proposal.mix.limiterRelease===120")
     assert not errors, errors
     print('Prepared mix, monitor matching, manual overrides, durable undo and restore passed.')
     browser.close()

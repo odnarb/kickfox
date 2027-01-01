@@ -312,7 +312,11 @@ def check_tool(tool, args):
         raise invalid
     bounds = {"gain": (-60, 12), "pan": (-1, 1), "low": (-12, 12), "mid": (-12, 12),
               "high": (-12, 12), "compress": (0, 100), "space": (0, 100),
+              "lowHz": (30, 500), "midHz": (100, 12000), "highHz": (2000, 20000),
+              "lowQ": (.3, 4), "midQ": (.3, 4), "highQ": (.3, 4),
+              "threshold": (-60, 0), "ratio": (1, 20), "attack": (.1, 100), "release": (10, 1000),
               "fadeIn": (0, 1200), "fadeOut": (0, 1200)}
+    master_bounds = {"gain": bounds["gain"], "ceiling": (-12, 0), "limiterRelease": (10, 1000)}
     seen = set()
     for edit in args["edits"]:
         if not isinstance(edit, dict) or len(edit) < 2:
@@ -324,9 +328,10 @@ def check_tool(tool, args):
         for key, value in edit.items():
             if key == "track" or (track == "master" and key == "limit" and isinstance(value, bool)):
                 continue
-            if key not in bounds or (track == "master" and key != "gain"):
+            ranges = master_bounds if track == "master" else bounds
+            if key not in ranges:
                 raise invalid
-            lo, hi = bounds[key]
+            lo, hi = ranges[key]
             if type(value) not in (int, float) or not lo <= value <= hi:
                 raise invalid
 

@@ -41,28 +41,28 @@ bool Transport::poll(Meter& out) {
             out.failed = m.failed;
             out.left = std::max(out.left, m.left);
             out.right = std::max(out.right, m.right);
-            for (size_t i = 0; i < out.peaks.size(); ++i)
+            out.limiterReduction = std::max(out.limiterReduction, m.limiterReduction);
+            for (size_t i = 0; i < out.peaks.size(); ++i) {
                 out.peaks[i] = std::max(out.peaks[i], m.peaks[i]);
+                out.reduction[i] = std::max(out.reduction[i], m.reduction[i]);
+            }
         }
         received = true;
     });
     return received;
 }
 
-bool Transport::Voice::read(float* l, float* r, int count, float* peaks) noexcept {
+bool Transport::Voice::read(float* l, float* r, int count, MixMeters* meters) noexcept {
     const int stop = b > a ? b : end;
     buffering = false;
     while (count > 0 && frame < stop && !failed) {
-        int n = std::min(count, stop - frame);
-        if (pages) {
-            n = pages->prepare(frame, n, peaks != nullptr);
-            if (n <= 0) {
-                failed = n < 0;
-                buffering = !failed;
-                break;
-            }
+        const int n = mixer.process(l, r, std::min(count, stop - frame), frame, stop,
+                                    meters, pages.get(), b > a ? a : -1);
+        if (n <= 0) {
+            failed = n < 0;
+            buffering = !failed;
+            break;
         }
-        mixer.process(l, r, n, frame, peaks, pages != nullptr);
         frame += n;
         if (b > a && frame == b) frame = a;
         l += n;
@@ -94,7 +94,7 @@ void Transport::pull(float* l, float* r, int count) noexcept {
     }
     Meter meter;
     meter.revision = active->revision;
-    meter.playing = active->read(l, r, count, meter.peaks.data());
+    meter.playing = active->read(l, r, count, &meter);
     meter.frame = active->frame;
     meter.buffering = active->buffering;
     meter.failed = active->failed;

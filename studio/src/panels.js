@@ -1,7 +1,16 @@
-const names={start:'Start',gain:'Gain',master:'Master',low:'Low',mid:'Mid',high:'High',compress:'Compress',space:'Room',pan:'Pan',fadeIn:'Fade in',fadeOut:'Fade out',limit:'Peak guard'}
-const bounds={gain:[-60,12,.1],master:[-60,12,.1],low:[-12,12,.1],mid:[-12,12,.1],high:[-12,12,.1],compress:[0,100,1],space:[0,100,1],pan:[-1,1,.01]}
-const helpText={low:'150 Hz shelf',mid:'1 kHz bell',high:'6 kHz shelf',space:'Stereo room reverb',compress:'Stereo dynamics compression',pan:'Left to right',gain:'Clip gain',master:'Output gain'}
+const names={start:'Start',gain:'Gain',master:'Master',low:'Low',mid:'Mid',high:'High',compress:'Compress',space:'Room',pan:'Pan',fadeIn:'Fade in',fadeOut:'Fade out',limit:'Peak guard',
+  lowHz:'Low Hz',midHz:'Mid Hz',highHz:'High Hz',lowQ:'Low Q',midQ:'Mid Q',highQ:'High Q',
+  threshold:'Threshold',ratio:'Ratio',attack:'Attack',release:'Release',ceiling:'Ceiling',limiterRelease:'Release'}
+const bounds={gain:[-60,12,.1],master:[-60,12,.1],low:[-12,12,.1],mid:[-12,12,.1],high:[-12,12,.1],compress:[0,100,1],space:[0,100,1],pan:[-1,1,.01],
+  lowHz:[30,500,1],midHz:[100,12000,1],highHz:[2000,20000,1],lowQ:[.3,4,.001],midQ:[.3,4,.001],highQ:[.3,4,.001],
+  threshold:[-60,0,.1],ratio:[1,20,.1],attack:[.1,100,.1],release:[10,1000,1],ceiling:[-12,0,.1],limiterRelease:[10,1000,1]}
+const helpText={low:'Low shelf',mid:'Mid bell',high:'High shelf',space:'Stereo room reverb',compress:'Compression blend',pan:'Left to right',gain:'Clip gain',master:'Output gain'}
 function pretty(k,v){
+  if(k.endsWith('Hz'))return rnd(v)+' Hz'
+  if(k.endsWith('Q'))return String(rnd(v))
+  if(k==='ratio')return rnd(v)+':1'
+  if(['attack','release','limiterRelease'].includes(k))return rnd(v)+' ms'
+  if(k==='ceiling')return rnd(v)+' dBTP'
   if(k==='pan')return v?Math.round(100*Math.abs(v))+'% '+(v>0?'R':'L'):'Center'
   if(k==='limit')return v?'On':'Off'
   if(k==='compress'||k==='space')return rnd(v)+'%'
@@ -13,15 +22,17 @@ function diffEdits(next){
     if(b===a)return
     rows.push({i,key,before:b,after:a,suggested:a,on:true})
   }
-  mix.tracks.forEach((t,i)=>['gain','pan','low','mid','high','compress','space','fadeIn','fadeOut','start'].forEach(k=>push(i,k,t[k],next.tracks[i][k])))
-  for(let k of ['master','limit'])push(-1,k,mix[k],next[k])
+  mix.tracks.forEach((t,i)=>['gain','pan','low','mid','high',...eqParams,'compress',...compParams,'space','fadeIn','fadeOut','start'].forEach(k=>push(i,k,t[k],next.tracks[i][k])))
+  for(let k of ['master','limit',...limitParams])push(-1,k,mix[k],next[k])
   return rows
 }
 function revise(i,checked){
   const x=proposal.edits[i],t=x.i===-1?proposal.mix:proposal.mix.tracks[x.i]
   const value=checked?x.after:x.before
   if((x.key==='fadeIn'||x.key==='fadeOut')&&value+t[x.key==='fadeIn'?'fadeOut':'fadeIn']>span(t)+1e-6){drawAside();return tip('These fades would overlap. Shorten the other fade first.')}
-  x.on=checked&&x.before!==x.after;t[x.key]=value
+  x.on=checked&&x.before!==x.after
+  if(value===undefined)delete t[x.key]
+  else t[x.key]=value
   if(!reviewCount())listenA=true
   proposal.original??=proposal.measurement?.a
   proposal.measurement=null
@@ -78,7 +89,8 @@ function drawInspector(){
   }else if(t&&inspector==='clip'){
     area='<div class="clipFields">'+field('Clip name','clip',t.name,false,locked)+[['start','Start (s)'],['in','Source in'],['out','Source out'],['fadeIn','Fade in (s)'],['fadeOut','Fade out (s)']].map(([k,l])=>field(l,k,rnd(t[k]),true,'min="0" '+locked)).join('')+btn('clipSave','check','Update','line','Apply clip settings',locked)+'</div>'
   }else if(t){
-    area='<div class="masterTools">'+dial('master',m.master,locked)+'<div><label class="pair"><input id="limit" type="checkbox" '+(m.limit?'checked ':'')+locked+'>Peak guard</label><p>Soft clip · −1 dBFS ceiling</p></div><div>'+btn('analyze','activity','Measure mix','line')+btn('mastering','chart-spline','Mastering','line','Mastering',locked)+'<p id="analysis">Whole song · before encoding</p></div></div>'+meter(m,locked)
+    area='<div class="masterTools">'+dial('master',m.master,locked)+'<div><label class="pair"><input id="limit" type="checkbox" '+(m.limit?'checked ':'')+locked+'>Peak guard</label>'+
+      btn('limiter','sliders-horizontal',guardLabel(m),'guardSettings','Master limiter settings')+'</div><div>'+btn('analyze','activity','Measure mix','line')+btn('mastering','chart-spline','Mastering','line','Mastering',locked)+'<p id="analysis">Whole song · before encoding</p></div></div>'+meter(m,locked)
   }
   $('#inspect').innerHTML='<div class="tabs row">'+(pair?tab('transition','Transition')+tab('clip','Clip timing'):
     tab('mixer','Track controls')+tab('clip','Clip timing')+tab('master','Master'))+
@@ -96,7 +108,7 @@ function changeControl(inp,val,finish=false){
   const key=inp.dataset.param
   if(!liveEdit)liveEdit=copy(mix)
   const targetID=inp.closest('[data-track]')?.dataset.track||selection
-  const item=key==='master'?liveEdit:liveEdit.tracks.find(t=>t.id===targetID)
+  const item=key==='master'||limitParams.includes(key)?liveEdit:liveEdit.tracks.find(t=>t.id===targetID)
   if(!item)return
   const [mn,mx,step]=bounds[key];val=rnd(clamp(Math.round(val/step)*step,mn,mx))
   item[key]=val;inp.value=val
@@ -108,7 +120,8 @@ function changeControl(inp,val,finish=false){
   inp.setAttribute('aria-valuetext',pretty(key,val));engine.update(liveEdit,live())
   if(key==='master')$$('[data-param=master]').forEach(el=>{el.value=val})
   if(workspace==='mix'){
-    if(['low','mid','high'].includes(key))drawCurve(item)
+    reflectControl(key,val)
+    if(['low','mid','high',...eqParams].includes(key))drawCurve(item)
     if(key==='gain'||key==='master')inp.closest('.strip')?.querySelector('.faderLabel')?.replaceChildren(pretty(key,val))
   }
   if(finish){
@@ -131,7 +144,7 @@ window.addEventListener('pointermove',e=>{
   changeControl(el,value+(e.clientX-x+y-e.clientY)*(h-l)/(e.shiftKey?1200:230))
 })
 window.addEventListener('pointerup',()=>{if(knobDrag){const el=knobDrag.el;knobDrag=null;changeControl(el,+el.value,true)}})
-$('#desk').addEventListener('dblclick',e=>{if(e.target.dataset.param)changeControl(e.target,0,true)})
+$('#desk').addEventListener('dblclick',e=>{const k=e.target.dataset.param;if(k)changeControl(e.target,fxDefaults[k]??0,true)})
 $('#desk').addEventListener('input',e=>{if(e.target.dataset.param)changeControl(e.target,+e.target.value)})
 $('#desk').addEventListener('change',e=>{
   if(e.target.dataset.param)changeControl(e.target,+e.target.value,true)
@@ -208,12 +221,13 @@ function reviewContext(p){
   return {title:p.requestId?'Mix proposal':p.title,summary:'Listen to the preview and choose which edits to keep.'}
 }
 function reviewValue(k,v){
+  if(v===undefined)return k==='ceiling'?'Legacy':'Default'
   if(k==='pan')return v?rnd(Math.abs(v)*100)+'% '+(v>0?'R':'L'):'Center'
   if(k==='start'||k.startsWith('fade'))return v.toFixed(Number.isInteger(v*100)?2:3)+' s'
-  if(['limit','compress','space'].includes(k))return pretty(k,v)
+  if(['limit','compress','space'].includes(k)||Object.hasOwn(fxDefaults,k))return pretty(k,v)
   return (v>0?'+':'')+(Number.isInteger(v*10)?v.toFixed(1):rnd(v))+' dB'
 }
-function reviewEdit(x,i,pending){
+function reviewEdit(x,i,pending,preview){
   const track=x.i<0?null:mix.tracks[x.i]
   const target=track?track.name:'Master',kind=x.key==='master'?'Gain':names[x.key]
   const title=target+' · '+kind
@@ -221,7 +235,7 @@ function reviewEdit(x,i,pending){
   const reason=!x.on?'Excluded · stays at '+before:({
     fadeIn:'Bring in the next take',fadeOut:'Ease out the first take',
     master:x.after<x.before?'Lower the entire song':'Raise the entire song'
-  }[x.key]||explainChange(x))
+  }[x.key]||explainChange(x,preview))
   const info='<div class="editInfo" style="--tone:'+(track?trackColor(track):'#dae2ed')+'">'+
     '<div class="editName" title="'+esc(title)+'"><b>'+esc(target)+'</b> · '+esc(kind)+'</div>'+
     '<small>'+before.replace(/ (s|dB)$/,'')+icon('arrow-right',13)+'<strong>'+after+'</strong></small>'+
@@ -261,7 +275,7 @@ function reviewHTML(p=proposal){
   return '<section class="reviewPane'+(pending?' pending':'')+'">'+
     '<div class="reviewList"><div class="reviewHead"><div class="row"><b title="'+esc(origin)+'">'+icon('audio-lines',17)+esc(side)+'</b>'+
     '<span>'+total+' of '+p.edits.length+' selected</span></div><h3>'+esc(context.title)+'</h3></div>'+
-    '<p class="purpose">'+esc(summary)+'</p>'+p.edits.map((x,i)=>reviewEdit(x,i,pending)).join('')+
+    '<p class="purpose">'+esc(summary)+'</p>'+p.edits.map((x,i)=>reviewEdit(x,i,pending,p.mix)).join('')+
     question+(pending?chatComparison(p):'')+'</div>'+
     '<div class="reviewMeter"><div class="row"><b>'+(p.joinReading?'Join only':'Full song')+'</b>'+
     (pending?'':btn('reviewScope',loop?'play':'repeat-2','','mini',loop?'Play full song':p.focus?'Loop edit':'Loop selection'))+
@@ -484,27 +498,39 @@ function foxfirePass(autoplay=true){
   plan.focus=[14,21]
   proposalStart(plan,autoplay)
 }
-function explainChange(x){
+function explainChange(x,preview=proposal.mix){
   const fall=x.after<x.before
+  if(compParams.includes(x.key)&&!usesCompressor(mix.tracks[x.i]))
+    return 'Switches legacy compression to a stereo linked compressor. Compress controls the blend.'
+  if(x.key.endsWith('Hz'))return 'Move the EQ band frequency. Its gain controls how much the sound changes.'
+  if(x.key.endsWith('Q'))return x.key==='midQ'?'Higher Q focuses the change on a narrower band.':'Adjust the shape of the shelf around its transition frequency.'
   switch(x.key){
     case 'gain':return fall?'Bring this section down relative to the other tracks.':'Bring this section forward relative to the other tracks.'
     case 'pan':return 'Move this track in the stereo image. Center keeps both sides balanced.'
     case 'compress':return 'Reduce the difference between quiet and louder notes. Listen for any lost punch.'
     case 'space':return 'Send some signal to a short stereo room. A higher send makes the part feel more distant.'
-    case 'low':return fall?'Trim energy below 150 Hz to make room for the rest of the mix.':'Add weight below 150 Hz. This affects every low sound in the clip.'
-    case 'mid':return fall?'Pull the middle of the sound back around 1 kHz.':'Emphasize the body of notes around 1 kHz.'
-    case 'high':return fall?'Soften the top end above 6 kHz. Listen to cymbals and sharp synth notes.':'Brighten details above 6 kHz. Check for excessive sharpness.'
+    case 'low':case 'mid':case 'high':{
+      const hz=x.key+'Hz'
+      return (fall?'Cut':'Boost')+' energy '+({low:'below',mid:'around',high:'above'}[x.key])+' '+pretty(hz,preview.tracks[x.i][hz]??fxDefaults[hz])+'.'
+    }
+    case 'threshold':return 'Set the level above which compression starts.'
+    case 'ratio':return 'A higher ratio reduces loud peaks more strongly.'
+    case 'attack':return 'A slower attack lets more of each transient through.'
+    case 'release':return 'Set how quickly compression eases after a loud note.'
     case 'start':return 'Move this section on the timeline. The audio and trims stay the same.'
     case 'fadeIn':return 'Raise the clip gradually from silence. Compare the attack with and without the blend.'
     case 'fadeOut':return 'Fade this clip down to silence. A matching fade on the next clip can smooth the overlap.'
     case 'master':return 'Set overall level before peak protection. Use matched listening levels to compare the tone.'
-    case 'limit':return 'The soft clipper bends peaks above −3 dBFS toward a −1 dBFS sample ceiling.'
+    case 'limit':return preview.ceiling===undefined?'Use the legacy soft clipper for peak protection.':'Enable or bypass true peak limiting.'
+    case 'ceiling':return (x.before===undefined?'Switches legacy clipping to true peak limiting.':'Sets the true peak ceiling.')+(preview.limit?'':' Peak guard is off.')
+    case 'limiterRelease':return preview.ceiling===undefined?'Inactive until a true peak ceiling is set.':'Set how quickly the limiter recovers after a peak.'
   }
 }
 function fineTune(i){
   const x=proposal.edits[i],k=x.key,t=proposal.mix.tracks[x.i]
   const [lo,hi,step]=k==='start'?[0,1200-span(t),.001]:bounds[k]||[0,t?span(t)-t[k==='fadeIn'?'fadeOut':'fadeIn']:1,.001]
-  const unit=k==='pan'?' (−1 left to +1 right)':k==='space'||k==='compress'?' (%)':k==='start'||k.startsWith('fade')?' (s)':' (dB)'
+  const unit=k.endsWith('Hz')?' (Hz)':k.endsWith('Q')?'':k==='ratio'?' (x:1)':k==='ceiling'?' (dBTP)':
+    ['attack','release','limiterRelease'].includes(k)?' (ms)':k==='pan'?' (−1 left to +1 right)':k==='space'||k==='compress'?' (%)':k==='start'||k.startsWith('fade')?' (s)':' (dB)'
   modal((x.i<0?'Master':t.name)+' · '+(k==='master'?'Gain':names[k]),'<p>'+explainChange(x)+'</p><p>Before · '+reviewValue(k,x.before)+' &nbsp; / &nbsp; Proposed · '+reviewValue(k,x.suggested)+'</p>'+
   (k==='limit'?'<p>Use the check box to turn this suggestion on or off.</p>':field('Preview value'+unit,'adjust',x.after,true,'autofocus min="'+lo+'" max="'+hi+'"')+
   '<div class="actions">'+btn('resetValue','rotate-ccw','Suggested','line','Reset value','data-index="'+i+'"')+btn('tuneValue','check','Preview change','primary','Preview change','data-index="'+i+'"')+'</div>'))

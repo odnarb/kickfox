@@ -85,6 +85,34 @@ test('session reports stable IDs and only public, copied data',async()=>{
   assert.ok(!JSON.stringify(await invoke('get_session',{})).includes(secret));
   assert.equal(renders.length+offered.length,0);
 });
+test('advanced settings survive measure, proposal and readback without activating absent controls',async()=>{
+  const {invoke,s,renders,offered}=fixture();
+  const edits=[{track:first,lowHz:30,midHz:12000,highHz:8000,lowQ:.3,midQ:4,highQ:.9,
+    threshold:0,ratio:4,attack:.1,release:1000,compress:20},{track:'master',limit:true,ceiling:0,limiterRelease:10}];
+  const before=structuredClone(s);
+  const preview=await invoke('measure_preview',{revision:s.revision,edits});
+  assert.deepEqual(preview.edits,edits);
+  await invoke('propose_mix',proposal(preview.edits));
+  assert.deepEqual(s,before);
+  assert.deepEqual(offered[0].mix,renders[0]);
+  s.mix=offered[0].mix;
+  const snapshot=await invoke('get_session',{});
+  for(const {track,...fields} of edits){
+    const item=track==='master'?snapshot.master:snapshot.tracks[0];
+    for(const [k,v] of Object.entries(fields))assert.equal(item[k],v);
+  }
+  assert.ok(!('threshold' in snapshot.tracks[1]));
+  assert.ok(!('ceiling' in snapshot.tracks[0]));
+  assert.ok(!JSON.stringify(snapshot).includes(secret));
+});
+test('advanced candidates reject wrong channels and unsafe ranges before rendering',async()=>{
+  const {invoke,s,renders}=fixture();
+  for(const edit of [{threshold:1},{ratio:0},{lowQ:.29},{highHz:20001},{attack:0},{release:1001},
+    {ceiling:-2},{track:'master',attack:1},{track:'master',ceiling:-13},{track:'master',limiterRelease:50}]){
+    await rejected(invoke('measure_preview',{revision:s.revision,edits:[{track:first,...edit}]}),'INVALID_EDIT');
+  }
+  assert.equal(renders.length,0);
+});
 test('mix analysis uses a copy and returns only serialized measurements',async()=>{
   const {invoke,s,renders,offered,adapter}=fixture();
   const m=await invoke('measure_mix',{revision:s.revision});

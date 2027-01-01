@@ -366,10 +366,14 @@ void EngineBridge::tick() {
         obj.setProperty("buffering", m.buffering);
         obj.setProperty("left", m.left);
         obj.setProperty("right", m.right);
-        var tracks(new DynamicObject);
-        for (size_t i = 0; i < current.ids.size(); ++i)
+        var tracks(new DynamicObject), reduction(new DynamicObject);
+        for (size_t i = 0; i < current.ids.size(); ++i) {
             tracks.getDynamicObject()->setProperty(Identifier(current.ids[i]), m.peaks[i]);
+            reduction.getDynamicObject()->setProperty(Identifier(current.ids[i]), m.reduction[i]);
+        }
         obj.setProperty("tracks", tracks);
+        obj.setProperty("reduction", reduction);
+        obj.setProperty("limiterReduction", m.limiterReduction);
         send(v);
         if (m.failed) send(error(0, "Playback stopped. Could not read temporary audio."));
         if (!m.playing) current = {};

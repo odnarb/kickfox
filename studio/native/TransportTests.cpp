@@ -24,6 +24,37 @@ Session sample() {
     require(s.loopStart == 4800 && s.loopEnd == 9600 && s.mix.monitor == -6, "Live settings");
     const auto offline = parseSession(request, sources, true);
     require(!offline.loopEnd && offline.mix.monitor == 0 && offline.end == 24000, "Render isolation");
+    auto& mix = *request["mix"].getDynamicObject();
+    auto& track = *request["mix"]["tracks"][0].getDynamicObject();
+    auto parse = [&] { return parseSession(request, sources, false).mix; };
+    auto reject = [&](juce::DynamicObject& object, const char* name, juce::var value) {
+        object.setProperty(name, value);
+        try { parse(); }
+        catch (const std::runtime_error&) { object.removeProperty(name); return; }
+        throw std::runtime_error("Accepted invalid DSP control");
+    };
+    reject(mix, "ceiling", .1);
+    reject(mix, "limiterRelease", 1001);
+    reject(track, "lowHz", 29);
+    reject(track, "midHz", 12001);
+    reject(track, "highHz", 20001);
+    reject(track, "lowQ", .29);
+    reject(track, "midQ", 4.1);
+    reject(track, "highQ", "1");
+    reject(track, "threshold", -61);
+    reject(track, "ratio", 0);
+    reject(track, "attack", .09);
+    reject(track, "release", true);
+    mix.setProperty("limiterRelease", 300);
+    require(!parse().ceiling && !parse().tracks.front().compressor, "Changed classic modes");
+    mix.removeProperty("limiterRelease");
+    mix.setProperty("ceiling", -12);
+    track.setProperty("attack", .1);
+    const auto modern = parse();
+    const auto& c = modern.tracks.front().compressor;
+    require(modern.ceiling == -12 && modern.limiterRelease == 100 && c &&
+            c->attack == .1 && c->threshold == -18 && c->ratio == 4 && c->release == 100,
+            "Partial DSP controls did not activate defaults");
     request["mix"]["tracks"][0].getDynamicObject()->setProperty("out", 0.9);
     try { parseSession(request, sources, false); }
     catch (const std::exception&) { return s; }
@@ -60,6 +91,28 @@ void transportTest() {
     t.submit(s, 63);
     pull(63, 24000, false);
     require(l[0] == 0 && r[511] == 0, "Late update restarted playback");
+    s.mix.tracks[0].compress = 50;
+    s.mix.tracks[0].compressor = Track::Compressor{-20, 2, .1, 100};
+    s.mix.master = 12;
+    s.mix.limit = true;
+    s.mix.ceiling = -6;
+    s.loopStart = 500;
+    s.loopEnd = 517; // many wraps during lookahead and each device callback
+    t.submit(s, 64, 516);
+    pull(64, 501, true);
+    require(m.reduction[0] > 1 && m.reduction[0] < 3 && m.limiterReduction > 4,
+            "Missing compressor or limiter reduction");
+    const float previous = l[511];
+    s.mix.ceiling = -10;
+    t.submit(s, 65);
+    pull(65, 503, true);
+    // The initial transient still affects the release. Compare against a
+    // fresh render of this exact loop, rather than assuming a settled gain.
+    float refL[512], refR[512];
+    Mixer(s.mix).process(refL, refR, 512, 501, s.loopEnd, nullptr, nullptr, s.loopStart);
+    require(std::abs(l[0] - previous) < .001f && l[511] < previous * .7f &&
+            std::equal(l+192, l+512, refL+192),
+            "Replacement voice lost lookahead or crossfade");
     std::cout << "Session, loop, transition, seek, pause, end and meter checks passed.\n";
 }
 

@@ -358,13 +358,20 @@ async function readAudio(blob,previous,budget,checkOpen){
 const validID=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x)
 function validate(m,files){
   const num=(x,a,b)=>Number.isFinite(x)&&x>=a&&x<=b
+  function validateControls(item,keys){
+    for(const k of keys)if(Object.hasOwn(item,k)&&!num(item[k],...bounds[k]))
+      throw Error('Invalid '+names[k]+' setting. The current project is intact.')
+  }
   if(!Array.isArray(m?.tracks)||m.tracks.length>64||!num(m.master,-60,12)||typeof m.limit!=='boolean')throw Error('Invalid mix settings.')
+  validateControls(m,limitParams)
   delete m.monitor
   const seen=new Set()
   for(let t of m.tracks){
     const src=files.get(t.media)
     if(!validID(t.id)||seen.has(t.id)||!src||typeof t.name!=='string'||t.name.length>512||!num(t.in,0,src.buffer.duration)||!num(t.out,t.in+.001,src.buffer.duration+.000001)||!num(t.start,0,1200)||end(t)>1200.001||
     !num(t.fadeIn,0,span(t)+.000001)||!num(t.fadeOut,0,span(t)-t.fadeIn+.000001)||!num(t.gain,-60,12)||!num(t.pan,-1,1)||![t.low,t.mid,t.high].every(x=>num(x,-12,12))||![t.compress,t.space].every(x=>num(x,0,100))||typeof t.solo!=='boolean'||typeof t.mute!=='boolean'||!Number.isInteger(t.color)||t.color<0)throw Error('Invalid or missing clip data. The current project is intact.')
+    validateControls(t,eqParams)
+    validateControls(t,compParams)
     t.stats=src.stats;seen.add(t.id)
   }
 }
@@ -645,10 +652,14 @@ function rememberPass(p){
 }
 function validPasses(list){
   if(!Array.isArray(list))return []
-  return list.slice(0,20).filter(p=>typeof p?.name==='string'&&Array.isArray(p.changes)&&p.changes.length<=710&&p.changes.every(c=>{
-    if(c?.track===null?!['master','limit'].includes(c.key):!validID(c?.track)||!['gain','pan','space','compress','low','mid','high','fadeIn','fadeOut','start'].includes(c.key))return false
+  const trackKeys=['gain','pan','space','compress','low','mid','high','fadeIn','fadeOut','start',...eqParams,...compParams]
+  const masterKeys=['master','limit',...limitParams]
+  return list.slice(0,20).filter(p=>typeof p?.name==='string'&&Array.isArray(p.changes)&&p.changes.length<=64*trackKeys.length+masterKeys.length&&p.changes.every(c=>{
+    if(c?.track===null?!masterKeys.includes(c.key):!validID(c?.track)||!trackKeys.includes(c.key))return false
     const [l,h]=bounds[c.key]||[0,1200]
-    return [c.before,c.after].every(v=>c.key==='limit'?typeof v==='boolean':Number.isFinite(v)&&v>=l&&v<=h)
+    // An omitted before value records an optional setting absent in the original mix.
+    const valid=v=>c.key==='limit'?typeof v==='boolean':Number.isFinite(v)&&v>=l&&v<=h
+    return valid(c.after)&&(valid(c.before)||(c.before===undefined&&Object.hasOwn(fxDefaults,c.key)))
   }))
 }
 function targetOf(c,m){return c.track===null?m:m.tracks.find(t=>t.id===c.track)}
@@ -665,7 +676,7 @@ function decisionPanel(){
   const choices=project.passes.map((pass,i)=>'<option value="'+i+'" '+(pass===p?'selected':'')+'>'+esc(pass.name)+' · '+(i?i+' earlier':'Latest')+'</option>').join('')
   const receipt=chatTurns.find(t=>t.pass===p)
   const row=(c,j)=>{
-    const skipped=j===null,current=targetOf(c,mix)?.[c.key],applied=current===c.after,available=applied||current===c.before
+    const skipped=j===null,target=targetOf(c,mix),current=target?.[c.key],applied=current===c.after,available=target&&(applied||current===c.before)
     const label=changeLabel(c)
     const state=skipped?'Skipped':available?(applied?'Applied':'Undone'):current===undefined?'Unavailable':'Manual edit protected'
     const detail=state+(current===undefined?'':' · Now '+reviewValue(c.key,current))
@@ -697,7 +708,9 @@ function toggleOne(j){
   if(incoming||!project.passes?.includes(selectedPass))throw Error('Return to the current decision first.')
   const c=selectedPass.changes[j],next=copy(mix),item=targetOf(c,next)
   if(!item||![c.before,c.after].includes(item[c.key]))throw Error('Setting was changed separately.')
-  item[c.key]=item[c.key]===c.before?c.after:c.before
+  const value=item[c.key]===c.before?c.after:c.before
+  if(value===undefined)delete item[c.key]
+  else item[c.key]=value
   if(c.track&&item.fadeIn+item.fadeOut>span(item)+1e-6)throw Error('That fade conflicts with the current clip length.')
   if(c.key==='start'&&end(item)>1200)throw Error('Move the clip earlier to keep it inside the timeline.')
   commit('adjust '+names[c.key],next)

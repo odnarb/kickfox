@@ -63,7 +63,7 @@ The demo uses two 18-second excerpts of the Kickfox original **Foxfire** by Arc 
 
 Drop WAV or MP3 files, or use **Import audio**. Audition the files and reorder them with the up arrows. Check **Start a new song** to replace the demo. Choose **Arrange sections in order** with a short overlap for adjacent passages. Choose **Layer stems at 0:00** for separate synchronized parts. Label instrument tracks clearly. A mixed stereo recording remains one source.
 
-Drag clips to move them and side grips to trim. The dots adjust fades. The **Clip timing** tab accepts exact times in seconds and changes the track name. Each clip has its own lane. Select one before splitting, duplicating or removing it. Drag controls vertically or use their arrow keys. Double-click a knob to reset. In **Mixer**, choose a channel name to reveal its EQ, compression and room. Drag EQ points vertically to change gain. Hold Shift to fine-tune. Return to **Arrange** and choose **Master → Measure mix** for integrated loudness and sample peak.
+Drag clips to move them and side grips to trim. The dots adjust fades. The **Clip timing** tab accepts exact times in seconds and changes the track name. Each clip has its own lane. Select one before splitting, duplicating or removing it. Drag controls vertically or use their arrow keys. Double-click a knob to reset. In **Mixer**, choose a channel name to open its [processing controls](#mixer-processing). Return to **Arrange** and choose **Master → Measure mix** for integrated loudness and sample peak.
 
 | Action | Shortcut |
 | --- | --- |
@@ -142,9 +142,21 @@ One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 3
 
 Budget up to 1 GiB for the native source cache plus room for recordings, drafts, active jobs and final files. The editor reads standard 48 kHz mono and stereo 16/24-bit PCM WAVs directly from the project bytes. Other sample rates, extra WAV chunks and compressed sources still use the browser decoder. Saving streams the existing project format in chunks. Large saves show progress and can be canceled. Opening reads large embedded audio fields in 1 MiB slices and reuses exact matches in the current session. Unusually escaped fields use the full JSON parser. Review renders, downloads and MP3 verification can still use memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
 
-The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
-
 VST3 processing renders a new clip for review. Live inserts, automatic beat alignment, batch album export and automatic phone sync remain outside this build.
+
+## Mixer processing
+
+Press **2** and select a channel. **Equalizer** and **Compressor** open detailed controls. The back arrow returns to the channel overview. Use the sliders or type a value and press Enter. The same settings apply to playback, measurements, WAV and FLAC. A complete EQ drag takes one undo.
+
+| Control | How to use it |
+| --- | --- |
+| **Equalizer** | Drag a point horizontally for frequency and vertically for gain. Hold Shift for precision. The low shelf spans 30–500 Hz, the bell 100–12,000 Hz and the high shelf 2–20 kHz. Each has ±12 dB of gain and Q from 0.3 to 4. Raising Q narrows the bell or adds resonance at the shelf transition. **Spectrum** overlays the unprocessed source. **Flat EQ** zeroes gain and keeps frequency and Q. |
+| **Compressor → Adjustable** | Set the threshold (−60 to 0 dB), ratio (1:1 to 20:1), attack (0.1–100 ms) and release (10–1,000 ms). Both channels follow the louder side. Raise **Blend** above 0% to hear compression. At 100% you hear only the compressed signal. The meter shows the reduction after blending. |
+| **Master → Limiter → True peak** | Turn on **Enabled** or **Guard**, then set a ceiling from −12 to 0 dBTP and release from 10 to 1,000 ms. Bypassing Guard keeps the settings. The 4× detector uses 255 frames of compensated lookahead at 48 kHz. Check the exported master before lossy encoding, which can change peaks. |
+
+The gain-reduction plots show five seconds of live readings. A seek or live control change starts fresh dynamics state, with the previous sound fading out over 4 ms. Offline region measurements include earlier audio to match a full render.
+
+Existing projects keep the original 150 Hz and 6 kHz shelves, 1 kHz bell, **Classic** compression and **Soft clip** guard unless changed. Soft clip limits samples to −1 dBFS. Switching back to Classic or Soft clip clears the corresponding adjustable settings. Undo restores them. The room send adds a short stereo reverb and tails stop at the song boundary.
 
 ## Milestones 2–5 verification
 
@@ -161,11 +173,13 @@ These are the original Windows results for Studio 0.5 before integration with th
 
 **Lossless export** — The native build runs [a desktop download test](tests/flac_export.py) for WAV and FLAC using identical synthetic stereo audio. Install FFmpeg and FFprobe to enable independent checks of every 24-bit sample, the final frame and Unicode credits. Without them the test checks the native verification result, header, tags and download.
 
+Run `python studio/tests/flac_export.py builds/Kickfox-Studio/Kickfox-Studio.exe --processors` to repeat the intersample test. The sample peaks stay below −6 dBFS before limiting. The reconstructed peaks cross −6 dBTP. Studio checks the output against its own meter and the runner checks the decoded FLAC with FFmpeg when installed.
+
 To recreate the 118-second Android test file, run `python studio/tests/flac_export.py builds/Kickfox-Studio/Kickfox-Studio.exe --long --output test.flac`. Choose an unused file name. This checks the Windows downloads and leaves a synthetic test file on the PC.
 
 **Meter calibration** — Run `node --test studio/tests/meter_reference.test.cjs` to check integrated LUFS and sample peak against fixed libebur128 references. The suite also checks true peaks against known crests and, when available, live FFmpeg readings. It includes silence, gating thresholds and intersample overloads at chunk boundaries. Formal compliance testing remains separate.
 
-**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. Run the same command with `--interrupt` for the smaller CTest recovery scenario covering two forced exits during draft replacement, failed migration and corruption.
+**Large project check** — Run `python studio/tests/disk_project.py builds/Kickfox-Studio/Kickfox-Studio.exe` with several GiB free. Add `--measure` with psutil installed to sample private memory across Studio and WebView2. Add `--playback` to exercise looping, a backward seek and concurrent analysis through a simulated audio callback. Add `--processors` to check EQ and compression on all five tracks, true-peak limiting, reduction meters and selected PCM frames through the last sample. The test imports a five-minute original and four stems, keeps a mix change, reopens a portable project and checks the recovered draft after terminating its isolated test process. It verifies the stereo WAV and export history without opening audio devices or using your own WebView2 profile. Run the same command with `--interrupt` for the smaller CTest recovery scenario covering two forced exits during draft replacement, failed migration and corruption.
 
 **Portable checks** — From the repository root use Node 24, Python 3.10+, FFmpeg and ffprobe. The runner detects a default Windows Chrome installation. Set `CHROMIUM_PATH` for a different Chromium executable, or install Chromium through Playwright.
 

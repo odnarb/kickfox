@@ -16,12 +16,10 @@ The [Windows editor](../studio/README.md) is at 0.5. The [Android and web player
 
 ### Remaining work for 0.6
 
-The five-minute, five-source edit, save, forced exit, reopen and render scenario passes. Windows disk playback, recording, incremental drafts, take recovery, WAV and FLAC export, and independent 48 kHz meter checks are in place. The remaining product work is in the [mixer](../studio/native/Mixer.cpp).
+Windows disk playback, recording, incremental drafts, take recovery, WAV and FLAC export, independent 48 kHz meter checks and the [new mixer controls](../studio/README.md#mixer-processing) are in the preview. The five-minute original and four stems passed edit, portable save, forced exit, recovery, playback and render with all three processors active.
 
-1. **Parametric EQ.** The existing low shelf, bell and high shelf are fixed at 150 Hz, 1 kHz and 6 kHz. Add frequency and bandwidth controls, preserve old projects and compare playback with exports.
-2. **Compression.** The current amount control blends a fixed compressor. Expose threshold, ratio, attack and release, and show gain reduction so a listener can see what the compressor is doing.
-3. **Limiting.** The current master uses a soft sample ceiling. Add an adjustable limiter and verify its output against the true-peak meter. Keep the current processing for saved mixes until explicitly changed.
-4. **Release checks.** Exercise the new controls through undo, version recall, AI review and portable projects. Repeat the five-source test with processing active. Test slow storage, device disconnect and physical multichannel capture, then package the Windows build.
+1. **Hardware and storage.** Exercise sustained multichannel capture on a physical interface. Disconnect and reconnect during recording, then check the recovered audio and channel order. Repeat playback and capture on slow storage and check for gaps and clear warnings.
+2. **Release candidate.** Audition real sessions at matched volume on speakers and headphones. Verify older projects on the packaged Windows build, check a clean install and confirm the release version before publishing 0.6.
 
 The local phone review experiment can run alongside this work. Live plug-in chains, buses and overdubbing remain in 0.7.
 
@@ -59,6 +57,10 @@ Start each experiment in a separate worktree with its own build directory, test 
 | **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
 
 ### First results for 0.6
+
+**Mixer verification.** The [native mixer](../studio/native/Mixer.cpp) shares three-band parametric EQ, stereo compression and compensated true-peak limiting across playback, analysis and exports. Existing projects retain their fixed settings until edited. Tests cover undo, saved versions, individual AI review decisions, short loops, page stalls and the last frame. The [five-source test](../studio/tests/disk_project.py) with `--processors --playback` also checks live reduction meters and compares selected 24-bit WAV frames to region renders.
+
+The [lossless export test](../studio/tests/flac_export.py) uses a 12 kHz signal whose samples stay below −6 dBFS while its reconstructed peaks exceed −6 dBTP. At a −6 dBTP ceiling, FFmpeg measured −6.1 dBTP. The decoded FLAC matched the WAV across 576,013 stereo frames. This is a 48 kHz regression check. Other reconstruction filters and lossy encoders can produce different peaks.
 
 The Windows [offline export worker](../studio/native/DiskRender.cpp) now reads 4,096 frames per lane at a time and uses one mixer for the entire render. The [editor](../studio/src/sessions.js) saves changed media separately from the draft manifest. A five-minute 48 kHz stereo original at 24 bits with four 16-bit stereo stems uses 302.1 MiB of the new 320 MiB project allowance.
 

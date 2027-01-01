@@ -3,7 +3,7 @@
   const check=(ok,message)=>{if(!ok)throw Error(message)}
   const wait=()=>new Promise(resolve=>setTimeout(resolve,50))
   const seconds=300, rate=48000, bytes=316800220
-  const phase=TEST_PHASE
+  const phase=TEST_PHASE, processors=TEST_PROCESSORS
   let stage='startup',output
   const checkpoint=download
   download=(blob,name)=>{output={blob,name}}
@@ -32,6 +32,9 @@
       'Working mix or approved edit lost')
     check(snapshot.versions[0].mix.master===0&&snapshot.passes[0].changes[0].after===-3,
       'Original or approval history lost')
+    if(processors)check(snapshot.mix.limit&&snapshot.mix.ceiling===-6&&snapshot.mix.limiterRelease===80&&
+      snapshot.mix.tracks.every((t,i)=>t.midHz===220+i*70&&t.midQ===1.5&&t.release===125&&t.compress===50)&&
+      !('ceiling' in snapshot.versions[0].mix),'Lost processing settings or changed the original')
     check(snapshot.files.length===5&&snapshot.files.reduce((n,f)=>n+f.bytes.byteLength,0)===bytes,
       'Wrong media size')
     check(!linkEnabled&&!engine.playing&&!proposal&&!incoming,'Unexpected access, playback or pending edit')
@@ -43,6 +46,11 @@
     check(importBatch.length===5&&importBatch.every(f=>!f.error),importBatch.map(f=>f.error).join(' '))
     $('#mode').value='aligned'
     place()
+    if(processors)edit('channel processing',m=>{
+      m.tracks.forEach((t,i)=>Object.assign(t,{gain:10,lowHz:100,lowQ:.6,low:-2,midHz:220+i*70,
+        midQ:1.5,mid:8,highHz:7500,highQ:.85,high:1,compress:50,threshold:-30,ratio:3,attack:4,release:125}))
+      Object.assign(m,{limit:true,ceiling:-6,limiterRelease:80})
+    })
     stage='approval'
     proposalStart({title:'Headroom',source:'Quick tools',mix:{...copy(mix),master:-3}},false)
     check(mix.master===0&&reviewCount()===1,'Preview changed working mix')
@@ -90,6 +98,8 @@
       check(window.kickfoxDiskPlayback,'Disk playback missing')
       await engine.play(mix,278.95,[278.5,279.1])
       await until(()=>engine.playing&&engine.position<278.9&&engine.peaks().left>0)
+      if(processors)await until(()=>engine.peaks().limiterReduction>0&&
+        mix.tracks.every(t=>engine.peaks().reduction?.[t.id]>0))
       check(engine.sources.size===5,'Missing native source cache')
       engine.update({...mix,master:-9},null)
       engine.seek(4.25)
@@ -115,11 +125,21 @@
     // Check exactly the same positions without decoding a five-minute
     // channel for every individual sample on a packed source.
     const gain=10**(-3/20),point=new Float32Array(1)
+    if(processors)check(stats.truePeak<=-6&&stats.truePeak>-6.4,'Unexpected true peak '+stats.truePeak)
+    // Compare the streamed 24-bit download to independent analysis requests.
+    // Include the last sample, where lookahead must drain without shifting audio.
+    const prefix=processors&&await engine.render(mix,{firstFrame:0,frameCount:rate*10+1})
+    const tail=processors&&await engine.render(mix,{firstFrame:rate*seconds-1,frameCount:1})
     for(const frame of [1,rate*10-1,rate*10,rate*seconds-1]){
       const pcm=new Uint8Array(await blob.slice(44+6*frame,50+6*frame).arrayBuffer())
       for(let ch=0;ch<2;ch++){
         const p=ch*3
         const sample=(pcm[p]<<8 | pcm[p+1]<<16 | pcm[p+2]<<24)>>8
+        if(processors){
+          const reference=frame<prefix.length?prefix.getChannelData(ch)[frame]:tail.getChannelData(ch)[0]
+          check(Math.abs(sample-Math.round(reference*8388608))<=2,'Processed PCM mismatch at '+frame)
+          continue
+        }
         const sum=mix.tracks.reduce((n,t)=>{
           media.get(t.media).buffer.copyFromChannel(point,ch,frame)
           return n+point[0]

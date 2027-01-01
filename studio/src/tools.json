@@ -28,7 +28,7 @@
   },
   {
     "name": "measure_preview",
-    "description": "Measure a candidate against the working revision without staging, playback or changes. Compare with measure_mix, then pass the returned edits to propose_mix for human review if appropriate. Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.",
+    "description": "Measure a candidate against the working revision without staging, playback or changes. Compare with measure_mix, then pass the returned edits to propose_mix for human review if appropriate. Use one absolute edit per stable track ID. Gain and EQ use dB, optional band Hz and Q set frequency and shape, pan is -1 to +1, compress and space use percent, fades use seconds. Any threshold (dB), ratio, attack or release (ms) selects stereo linked compression with compress as blend. Master accepts gain, boolean limit, ceiling (dBTP, selects true peak limiting) and limiterRelease (ms, requires ceiling). Preserve legacy modes unless requested. Reports integrated LUFS, estimated truePeak in dBTP, sample peak, RMS and band levels in dBFS, and a sampled third-octave spectrum (hz, db in dBFS). Null means unavailable. No audio leaves Studio.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -98,6 +98,56 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1200
+                  },
+                  "lowHz": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 500
+                  },
+                  "midHz": {
+                    "type": "number",
+                    "minimum": 100,
+                    "maximum": 12000
+                  },
+                  "highHz": {
+                    "type": "number",
+                    "minimum": 2000,
+                    "maximum": 20000
+                  },
+                  "lowQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "midQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "highQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "attack": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   }
                 },
                 "required": [
@@ -116,6 +166,16 @@
                     "type": "number",
                     "minimum": -60,
                     "maximum": 12
+                  },
+                  "ceiling": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 0
+                  },
+                  "limiterRelease": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   },
                   "limit": {
                     "type": "boolean"
@@ -218,6 +278,56 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1200
+                  },
+                  "lowHz": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 500
+                  },
+                  "midHz": {
+                    "type": "number",
+                    "minimum": 100,
+                    "maximum": 12000
+                  },
+                  "highHz": {
+                    "type": "number",
+                    "minimum": 2000,
+                    "maximum": 20000
+                  },
+                  "lowQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "midQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "highQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "attack": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   }
                 },
                 "required": [
@@ -236,6 +346,16 @@
                     "type": "number",
                     "minimum": -60,
                     "maximum": 12
+                  },
+                  "ceiling": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 0
+                  },
+                  "limiterRelease": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   },
                   "limit": {
                     "type": "boolean"
@@ -343,6 +463,56 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1200
+                  },
+                  "lowHz": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 500
+                  },
+                  "midHz": {
+                    "type": "number",
+                    "minimum": 100,
+                    "maximum": 12000
+                  },
+                  "highHz": {
+                    "type": "number",
+                    "minimum": 2000,
+                    "maximum": 20000
+                  },
+                  "lowQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "midQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "highQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "attack": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   }
                 },
                 "required": [
@@ -361,6 +531,16 @@
                     "type": "number",
                     "minimum": -60,
                     "maximum": 12
+                  },
+                  "ceiling": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 0
+                  },
+                  "limiterRelease": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   },
                   "limit": {
                     "type": "boolean"
@@ -473,6 +653,56 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1200
+                  },
+                  "lowHz": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 500
+                  },
+                  "midHz": {
+                    "type": "number",
+                    "minimum": 100,
+                    "maximum": 12000
+                  },
+                  "highHz": {
+                    "type": "number",
+                    "minimum": 2000,
+                    "maximum": 20000
+                  },
+                  "lowQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "midQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "highQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "attack": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   }
                 },
                 "required": [
@@ -491,6 +721,16 @@
                     "type": "number",
                     "minimum": -60,
                     "maximum": 12
+                  },
+                  "ceiling": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 0
+                  },
+                  "limiterRelease": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   },
                   "limit": {
                     "type": "boolean"
@@ -516,7 +756,7 @@
   },
   {
     "name": "propose_mix",
-    "description": "Stage a reversible preview for human review. Use one absolute edit per stable track ID. Gain and EQ use dB, pan is -1 to +1, compress and space use percent, fades use seconds. The master accepts gain and boolean limit. Supply a fresh requestId. Retry an identical request with the same ID. No playback or commit.",
+    "description": "Stage a reversible preview for human review. Use one absolute edit per stable track ID. Gain and EQ use dB, optional band Hz and Q set frequency and shape, pan is -1 to +1, compress and space use percent, fades use seconds. Any threshold (dB), ratio, attack or release (ms) selects stereo linked compression with compress as blend. Master accepts gain, boolean limit, ceiling (dBTP, selects true peak limiting) and limiterRelease (ms, requires ceiling). Preserve legacy modes unless requested. Supply a fresh requestId. Retry an identical request with the same ID. No playback or commit.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -590,6 +830,56 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1200
+                  },
+                  "lowHz": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 500
+                  },
+                  "midHz": {
+                    "type": "number",
+                    "minimum": 100,
+                    "maximum": 12000
+                  },
+                  "highHz": {
+                    "type": "number",
+                    "minimum": 2000,
+                    "maximum": 20000
+                  },
+                  "lowQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "midQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "highQ": {
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": -60,
+                    "maximum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "attack": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   }
                 },
                 "required": [
@@ -608,6 +898,16 @@
                     "type": "number",
                     "minimum": -60,
                     "maximum": 12
+                  },
+                  "ceiling": {
+                    "type": "number",
+                    "minimum": -12,
+                    "maximum": 0
+                  },
+                  "limiterRelease": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
                   },
                   "limit": {
                     "type": "boolean"

@@ -7,9 +7,10 @@ namespace kf {
 namespace {
 constexpr double rate = 48000.0;
 constexpr int chunk = 512;
-constexpr double shelfQ = 0.7071067811865476;
 
 float level(float db) noexcept { return juce::Decibels::decibelsToGain(db); }
+float reductionDb(float gain) noexcept { return -juce::Decibels::gainToDecibels(gain, -180.f); }
+double pole(double ms) noexcept { return 1 - std::exp(-1000 / (rate * ms)); }
 
 float ceiling(float sample) noexcept {
     constexpr float knee = 0.70794578f; // -3 dBFS
@@ -78,6 +79,89 @@ struct Reflection {
 };
 } // namespace
 
+// Match analysis.js at 48 kHz, including its zero-padded first and last
+// windows. All channels and fractional phases share one gain envelope.
+struct Mixer::Limiter {
+    static constexpr int taps = 32, smooth = 225, latency = taps + smooth - 2;
+    using Kernel = std::array<double, taps>;
+    Kernel quarter {}, half {};
+    double margin = 0;
+    // Mirror the first 31 slots to keep the interpolation window contiguous.
+    using Ring = std::array<float, latency + taps>;
+    Ring left {}, right {};
+    std::array<double, smooth> history {};
+    double target, release, envelope = 1, sum = smooth;
+    struct Cap { double gain; int slot; };
+    std::array<Cap, latency+1> caps {};
+    int cursor = 0, head = 0, first = 0, size = 0;
+
+    Limiter(double db, double ms) : target(std::pow(10., db / 20) * .999999), release(pole(ms)) {
+        history.fill(1);
+        auto phase = [&](Kernel& h, double offset) {
+            double dc = 0;
+            for (int i = 0; i < taps; ++i) {
+                const double x = juce::MathConstants<double>::pi * (i - 15 - offset);
+                const double window = .42 + .5 * std::cos(x/16) + .08 * std::cos(x/8);
+                dc += h[i] = window * std::sin(x) / x;
+            }
+            double weight = 0;
+            for (int i = 0; i < taps; ++i) {
+                h[i] /= dc;
+                weight += std::abs(h[i] * (i - 15));
+            }
+            margin = std::max(margin, weight / smooth);
+        };
+        phase(quarter, .25);
+        phase(half, .5);
+    }
+
+    double detect(const float* window) const noexcept {
+        double a = 0, b = 0, c = 0, largest = 0;
+        for (int i = 0; i < 16; ++i) {
+            const double x = window[i], y = window[31-i];
+            a += x * quarter[i] + y * quarter[31-i];
+            b += (x + y) * half[i];
+            c += y * quarter[i] + x * quarter[31-i];
+            largest = std::max(largest, std::max(std::abs(x), std::abs(y)));
+        }
+        // Each window's gain cap G applies to every term of the moving
+        // average for all 32 samples. Consecutive gains differ by <= G/smooth.
+        // Relative to the gain at tap 15 (16 for the reversed phase), the
+        // interpolation error is therefore bounded by G * largest * margin.
+        return std::max(std::abs(double(window[15])),
+            std::max({std::abs(a), std::abs(b), std::abs(c)}) + largest * margin);
+    }
+
+    float tick(float& l, float& r) noexcept {
+        left[cursor] = l;
+        right[cursor] = r;
+        if (cursor < taps-1) {
+            left[cursor+latency+1] = l;
+            right[cursor+latency+1] = r;
+        }
+        if (++cursor > latency) cursor = 0;
+        const int start = (cursor + latency + 1 - taps) % (latency + 1);
+        const double peak = std::max(detect(left.data()+start), detect(right.data()+start));
+        const double cap = peak > target ? target / peak : 1;
+        // Sliding minimum, including weaker peaks during a louder transient.
+        if (size && caps[first].slot == cursor) {
+            first = (first + 1) % (latency+1);
+            --size;
+        }
+        while (size && caps[(first+size-1) % (latency+1)].gain >= cap) --size;
+        caps[(first+size) % (latency+1)] = {cap, cursor};
+        ++size;
+        envelope = std::min(caps[first].gain, envelope + release * (1 - envelope));
+        sum += envelope - history[head];
+        history[head] = envelope;
+        if (++head == smooth) head = 0;
+        const auto gain = static_cast<float>(sum / smooth);
+        l = gain * left[cursor];
+        r = gain * right[cursor];
+        return gain;
+    }
+};
+
 struct Mixer::Room {
     Reflection ll{0}, lr{1}, rl{2}, rr{3};
     int remaining = 0;
@@ -98,6 +182,10 @@ struct Mixer::Lane {
     float ll = 0, lr = 0, rl = 0, rr = 0;
     float amount, send;
     double power = 0, smoothed = 0;
+    double attack = 0, release = 0, slope = 0;
+    struct Reading { float peak = 0, gain = 1; };
+    std::vector<Reading> delay;
+    size_t cursor = 0;
     std::array<std::array<juce::SingleThreadedIIRFilter, 2>, 3> filters;
     int bands = 0;
 
@@ -123,12 +211,26 @@ struct Mixer::Lane {
         auto add = [&](const EQ& c) {
             for (auto& channel : filters[bands++]) channel.setCoefficients(c);
         };
-        if (t.low != 0) add(EQ::makeLowShelf(rate, 150, shelfQ, level(t.low)));
-        if (t.mid != 0) add(EQ::makePeakFilter(rate, 1000, 1, level(t.mid)));
-        if (t.high != 0) add(EQ::makeHighShelf(rate, 6000, shelfQ, level(t.high)));
+        if (t.low != 0) add(EQ::makeLowShelf(rate, t.lowHz, t.lowQ, level(t.low)));
+        if (t.mid != 0) add(EQ::makePeakFilter(rate, t.midHz, t.midQ, level(t.mid)));
+        if (t.high != 0) add(EQ::makeHighShelf(rate, t.highHz, t.highQ, level(t.high)));
+        if (t.compressor) {
+            attack = pole(t.compressor->attack);
+            release = pole(t.compressor->release);
+            slope = 1 - 1 / t.compressor->ratio;
+        }
     }
 
     float compression(float left, float right) noexcept {
+        if (clip.compressor) {
+            // Smooth requested reduction in dB. Both channels follow the
+            // louder side, then mix the compressed and dry signals in phase.
+            const float peak = std::max(std::abs(left), std::abs(right));
+            const double over = juce::Decibels::gainToDecibels(peak) - clip.compressor->threshold;
+            const double target = slope * std::max(0., over);
+            smoothed += (target > smoothed ? attack : release) * (target - smoothed);
+            return 1 - amount + amount * level(static_cast<float>(-smoothed));
+        }
         // Two 9 ms poles smooth stereo energy before the -18 dB, 4:1 soft knee.
         constexpr double alpha = 0.002312137612;
         const double l = std::min(4.0f, std::abs(left));
@@ -141,14 +243,26 @@ struct Mixer::Lane {
         return 1 + amount * (level(static_cast<float>(-0.75 * excess)) - 1);
     }
 
-    void add(float* left, float* right, float* wetL, float* wetR,
-             int count, int position, float* peaks, int pageOffset) noexcept {
+    void add(float* left, float* right, float* wetL, float* wetR, int count, int position,
+             MixMeters* meters, int pageOffset, bool padding) noexcept {
         const auto& t = clip;
         const int offset = pageOffset < 0 ? t.offset : pageOffset;
         const auto* a = t.audio->getReadPointer(0, offset);
         const auto* b = t.audio->getNumChannels() == 2 ? t.audio->getReadPointer(1, offset) : a;
-        float peak = 0;
+        Reading held;
+        auto meter = [&](Reading sample) {
+            if (!delay.empty()) {
+                std::swap(delay[cursor], sample);
+                if (++cursor == delay.size()) cursor = 0;
+            }
+            held.peak = std::max(held.peak, sample.peak);
+            held.gain = std::min(held.gain, sample.gain);
+        };
         for (int n = 0; n < count; ++n) {
+            if (padding) {
+                if (meters) meter({});
+                continue;
+            }
             const int frame = position + n - t.start;
             float x = 0, y = 0;
             if (frame >= 0 && frame < t.length) {
@@ -168,32 +282,67 @@ struct Mixer::Lane {
             const float r = gain * (lr*x + rr*y);
             left[n] += l;
             right[n] += r;
-            peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+            if (meters) meter({std::max(std::abs(l), std::abs(r)), gain});
             if (send > 0) {
                 wetL[n] += send * l;
                 wetR[n] += send * r;
             }
         }
-        if (peaks) peaks[index] = std::max(peaks[index], peak);
+        if (meters) {
+            meters->peaks[index] = std::max(meters->peaks[index], held.peak);
+            meters->reduction[index] = std::max(meters->reduction[index], reductionDb(held.gain));
+        }
     }
 };
 
 Mixer::Mixer(const Mix& mix)
     : master(level(mix.master)), monitor(level(mix.monitor)), limit(mix.limit) {
+    if (limit && mix.ceiling) limiter = std::make_unique<Limiter>(*mix.ceiling, mix.limiterRelease);
     const bool solo = std::any_of(mix.tracks.begin(), mix.tracks.end(), [](const Track& t) { return t.solo; });
     lanes.reserve(mix.tracks.size());
     for (size_t i = 0; i < mix.tracks.size(); ++i) {
         const auto& t = mix.tracks[i];
         if (t.mute || (solo && !t.solo)) continue;
         lanes.emplace_back(t, i);
+        if (limiter) lanes.back().delay.resize(Limiter::latency);
         if (t.space > 0 && !room) room = std::make_unique<Room>();
     }
 }
 
 Mixer::~Mixer() = default;
 
-void Mixer::process(float* left, float* right, int count, int position, float* peaks, bool paged) noexcept {
+int Mixer::process(float* left, float* right, int count, int position, int stop,
+                   MixMeters* meters, MixPages* pages, int loopStart) {
     juce::ScopedNoDenormals guard;
+    // Prime once, including on seeks. A stalled device reader may resume
+    // halfway through priming without advancing the audible timeline.
+    float discardL[Limiter::latency], discardR[Limiter::latency];
+    const int latency = limiter ? Limiter::latency : 0;
+    int done = 0;
+    while (done < count) {
+        int frame = position + done + primed;
+        if (frame >= stop && loopStart >= 0)
+            frame = loopStart + (frame - stop) % (stop - loopStart);
+        const bool padding = frame >= stop;
+        const bool warm = primed < latency;
+        int n = warm ? latency - primed : count - done;
+        if (!padding) {
+            n = std::min(n, stop - frame);
+            if (pages) {
+                n = pages->prepare(frame, n, meters != nullptr);
+                if (n <= 0) return done ? done : n;
+            }
+        }
+        mixBlock(warm ? discardL : left + done, warm ? discardR : right + done,
+                 n, frame, meters, pages != nullptr, padding);
+        if (warm) primed += n;
+        else done += n;
+    }
+    return done;
+}
+
+void Mixer::mixBlock(float* left, float* right, int count, int position,
+                     MixMeters* meters, bool paged, bool padding) noexcept {
     float wetL[chunk], wetR[chunk];
     const int start = position;
     while (count > 0) {
@@ -204,15 +353,27 @@ void Mixer::process(float* left, float* right, int count, int position, float* p
             juce::FloatVectorOperations::clear(wetL, size);
             juce::FloatVectorOperations::clear(wetR, size);
         }
-        for (auto& lane : lanes) lane.add(left, right, wetL, wetR, size, position, peaks,
-                                        paged ? position - start : -1);
+        for (auto& lane : lanes) lane.add(left, right, wetL, wetR, size, position, meters,
+                                         paged ? position - start : -1, padding);
+        float minimum = 1;
         for (int i = 0; i < size; ++i) {
-            if (room) room->add(wetL[i], wetR[i], left[i], right[i]);
-            const float l = left[i] * master;
-            const float r = right[i] * master;
-            left[i] = monitor * (limit ? ceiling(l) : l);
-            right[i] = monitor * (limit ? ceiling(r) : r);
+            if (room && !padding) room->add(wetL[i], wetR[i], left[i], right[i]);
+            float l = left[i] * master;
+            float r = right[i] * master;
+            if (limiter) {
+                const float gain = limiter->tick(l, r);
+                if (primed == Limiter::latency) minimum = std::min(minimum, gain);
+            } else if (limit) {
+                const float peak = std::max(std::abs(l), std::abs(r));
+                l = ceiling(l);
+                r = ceiling(r);
+                if (meters && peak > 0)
+                    minimum = std::min(minimum, std::max(std::abs(l), std::abs(r)) / peak);
+            }
+            left[i] = monitor * l;
+            right[i] = monitor * r;
         }
+        if (meters) meters->limiterReduction = std::max(meters->limiterReduction, reductionDb(minimum));
         position += size;
         left += size;
         right += size;

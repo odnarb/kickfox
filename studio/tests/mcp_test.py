@@ -110,6 +110,9 @@ async def exercise(home, studio, client, sdk):
     assert await send("propose_mix", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":50}]}) == 400
     assert await send("measure_preview", {"revision":"r1","requestId":"bad","edits":[{"track":"t1","gain":-2}]}) == 400
     assert await send("measure_preview", {"revision":"r1","edits":[{"track":"t1","gain":50}]}) == 400
+    for edit in [{"track":"t1","ceiling":-1},{"track":"master","ratio":2},{"track":"t1","lowQ":True},
+                 {"track":"t1","attack":0},{"track":"master","limiterRelease":1001}]:
+        assert await send("measure_preview", {"revision":"r1","edits":[edit]}) == 400
     region = {"revision":"r1","start":17,"end":18}
     for change in [{"start":True},{"start":-1},{"end":17},{"end":17.01},{"end":78},{"end":1201},
                    {"track":"t1"},{"edits":[]},{"edits":[{"track":"t1","gain":55}]}]:
@@ -123,7 +126,9 @@ async def exercise(home, studio, client, sdk):
 
     await call("get_session", {}, {"revision":"r1","tracks":[{"id":"t1"}]})
     await call("measure_mix", {"revision":"r1"}, {"revision":"r1","sampleRate":48000,"lufs":-17.4})
-    edit = {"revision":"r1","requestId":"test1","edits":[{"track":"t1","gain":-2},{"track":"master","limit":True}]}
+    edit = {"revision":"r1","requestId":"test1","edits":[
+        {"track":"t1","gain":-2,"midHz":1200,"midQ":1.3,"threshold":-16,"ratio":3,"attack":.1,"release":100},
+        {"track":"master","limit":True,"ceiling":-2,"limiterRelease":150}]}
     preview = {"revision":"r1", "edits":edit["edits"]}
     await call("measure_region", region, {**region,"rms":-14.5})
     await call("measure_track", {**region,"track":"t1","edits":edit["edits"]}, {**region,"rms":-15})

@@ -74,7 +74,8 @@ async function act(b,op=b.dataset.act){
     case 'new':await replaceSession(()=>install(freshSession('Untitled','',[]),new Map()));break
     case 'demo':await replaceSession(demo);break
     case 'save':await saveFile();break
-    case 'resetChannel':edit('channel processing',n=>{const t=n.tracks.find(t=>t.id===mixerTrack);Object.assign(t,{low:0,mid:0,high:0,compress:0,space:0})});break
+    case 'resetChannel':edit('channel processing',n=>resetProcessing(n.tracks.find(t=>t.id===mixerTrack)));break
+    case 'limiter':openProcessor('limiter');break
     case 'workspace':setWorkspace(b.dataset.view);break
     case 'connect':
       if(b.id==='connect'&&$('#app').classList.contains('hiddenPanel'))toggleDock()
@@ -168,9 +169,9 @@ async function act(b,op=b.dataset.act){
     case 'tab':inspector=b.dataset.tab;drawInspector();break
     case 'clipSave':clipSave();break
     case 'reset':edit('reset '+inspector,(n,t)=>{
-      if(inspector==='master'){n.master=0;n.limit=false}
+      if(inspector==='master'){n.master=0;n.limit=false;forgetControls(n,limitParams)}
       else if(inspector==='clip'){t.fadeIn=t.fadeOut=0}
-      else Object.assign(t,{low:0,mid:0,high:0,pan:0,gain:0,compress:0,space:0})
+      else {resetProcessing(t);t.pan=t.gain=0}
     });break
     case 'analyze':{
       const panel=$('#analysis');panel.textContent='Measuring…';b.disabled=true

@@ -23,7 +23,7 @@ private:
 };
 using DiskSources = std::map<juce::String, std::shared_ptr<DiskSource>>;
 
-class DiskRender {
+class DiskRender : private MixPages {
 public:
     static constexpr int packet = DiskSource::packet;
     explicit DiskRender(const DiskSources& bank) : sources(bank) {}
@@ -33,6 +33,7 @@ public:
     void window(RenderRange, float* output, const std::atomic<bool>& cancelled);
 
 private:
+    int prepare(int frame, int count, bool) override;
     struct Page {
         DiskSource* source;
         std::shared_ptr<juce::AudioBuffer<float>> samples;

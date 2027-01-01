@@ -72,17 +72,21 @@ void DiskRender::begin(const juce::var& request) {
     mixer = std::make_unique<Mixer>(session.mix);
 }
 
+int DiskRender::prepare(int frame, int count, bool) {
+    for (size_t i = 0; i < pages.size(); ++i) {
+        auto& page = pages[i];
+        page.source->fill(*page.samples, session.mix.tracks[i], frame, count);
+    }
+    return count;
+}
+
 void DiskRender::read(float* left, float* right, int count, const std::atomic<bool>& cancelled) {
     require(mixer && left && right && count > 0 && count <= packet && count <= remaining(),
             "Invalid disk render range.");
     for (int n = 0; n < count; n += block) {
         require(!cancelled.load(), "Render cancelled.");
         const int size = std::min(block, count - n);
-        for (size_t i = 0; i < pages.size(); ++i) {
-            auto& page = pages[i];
-            page.source->fill(*page.samples, session.mix.tracks[i], position, size);
-        }
-        mixer->process(left + n, right + n, size, position, nullptr, true);
+        mixer->process(left + n, right + n, size, position, session.end, nullptr, this);
         position += size;
     }
 }

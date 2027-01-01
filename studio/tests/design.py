@@ -100,6 +100,14 @@ def modal(page, trigger, inside=None):
     expect(button).to_be_focused()
 
 
+def undo_edit(page):
+    undo = page.locator('header [data-act=undo]')
+    if not undo.is_visible():
+        target(page.locator('#more')).click()
+        undo = page.locator('#moreMenu [data-command=undo]')
+    target(undo).click()
+
+
 def handles(page):
     """Exercise both edge and fade targets with real pointer coordinates."""
     initial = page.evaluate('mix')
@@ -115,11 +123,7 @@ def handles(page):
         expect(page.locator('#editContext')).to_be_visible()
         page.mouse.up()
         assert page.evaluate('mix.tracks[0]')[key] != initial['tracks'][0][key]
-        undo = page.locator('header [data-act=undo]')
-        if not undo.is_visible():
-            target(page.locator('#more')).click()
-            undo = page.locator('#moreMenu [data-command=undo]')
-        target(undo).click()
+        undo_edit(page)
         assert page.evaluate('mix') == initial
 
 
@@ -328,6 +332,19 @@ def mixer(page):
     }""")
     for k in ('low','mid','high','compress','space'):
         target(loc(f'.rack [data-param={k}]'))
+    original = js('mix')
+    for view, field in (('eq', 'highQ'), ('compressor', 'release'), ('limiter', 'limiterRelease')):
+        target(loc('.stereoStatus' if view == 'limiter' else f'[data-processor={view}]')).click()
+        if view != 'eq':
+            target(loc('[data-algorithm=custom]')).click()
+            expect(loc('.fxHistory')).to_be_visible()
+        target(loc(f'.rack [data-fx={field}]'))
+        target(loc(f'.rack [data-param={field}]'))
+        assert loc('.rack').evaluate('e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1'), view
+        if view != 'eq':
+            undo_edit(page)
+        target(loc('.fxBack')).click()
+        assert js('mix') == original
     if page.viewport_size['width'] == 1280:
         before = js('mix')
         # Use the real rendered gain node. One complete drag is one undo step.

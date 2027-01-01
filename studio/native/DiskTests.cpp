@@ -51,7 +51,8 @@ void compareLive(juce::var request, const DiskSources& files, const Sources& sou
         }
         require(m.frame == n.frame && m.playing == n.playing && m.revision == n.revision,
                 "Transport position changed");
-        if (m.peaks != n.peaks || !std::equal(a, a+count, x) || !std::equal(b, b+count, y)) {
+        if (m.peaks != n.peaks || m.reduction != n.reduction || m.limiterReduction != n.limiterReduction ||
+            !std::equal(a, a+count, x) || !std::equal(b, b+count, y)) {
             std::cerr << "Revision " << m.revision << " at " << m.frame << ", samples " << count
                       << ", first " << a[0] << " vs " << x[0] << ", last " << a[count-1]
                       << " vs " << x[count-1] << '\n';
@@ -102,7 +103,7 @@ void compareLive(juce::var request, const DiskSources& files, const Sources& sou
     require(live.poll(m) && m.failed && !m.playing && m.frame == 1513, "Read error was not surfaced");
 }
 
-void compare() {
+void compare(bool modern) {
     const auto request = juce::JSON::parse(R"({
         "mix":{"master":-1,"monitor":-24,"limit":true,"tracks":[
         {"media":"a","id":"one","start":0.043,"in":0.071,"out":10.3,
@@ -115,6 +116,22 @@ void compare() {
          "fadeIn":0.05,"fadeOut":0.07,"gain":-7,"mute":false,"solo":false,
          "pan":0,"low":0,"mid":0,"high":0,"compress":20,"space":15}
         ]},"loop":[0.1,0.2]})");
+    if (modern) {
+        auto& mix = *request["mix"].getDynamicObject();
+        mix.setProperty("ceiling", -7);
+        mix.setProperty("limiterRelease", 50);
+        auto& lane = *request["mix"]["tracks"][0].getDynamicObject();
+        lane.setProperty("threshold", -25);
+        lane.setProperty("ratio", 3);
+        lane.setProperty("attack", .5);
+        lane.setProperty("release", 25);
+        lane.setProperty("lowHz", 300);
+        lane.setProperty("midHz", 500);
+        lane.setProperty("highHz", 8000);
+        lane.setProperty("lowQ", 1.2);
+        lane.setProperty("midQ", 3.1);
+        lane.setProperty("highQ", .35);
+    }
     constexpr int total = 11 * rate;
     DiskSources files;
     Sources sources;
@@ -168,7 +185,8 @@ void compare() {
 
 int main() {
     try {
-        compare();
+        compare(false);
+        compare(true);
         DiskSource d(1,1);
         float bad = std::numeric_limits<float>::quiet_NaN();
         reject([&] { d.append(&bad,1); });

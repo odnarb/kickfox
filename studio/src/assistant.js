@@ -7,6 +7,13 @@
     ['pan', [-1, 1]], ['fadeIn', [0, Infinity]], ['fadeOut', [0, Infinity]],
     ['compress',[0,100]], ['space',[0,100]]
   ]);
+  const processing = new Map([
+    ['lowHz',[30,500]], ['midHz',[100,12000]], ['highHz',[2000,20000]],
+    ['lowQ',[.3,4]], ['midQ',[.3,4]], ['highQ',[.3,4]],
+    ['threshold',[-60,0]], ['ratio',[1,20]], ['attack',[.1,100]], ['release',[10,1000]]
+  ]);
+  const trackLimits = new Map([...limits,...processing]);
+  const masterLimits = new Map([['gain',limits.get('gain')],['ceiling',[-12,0]],['limiterRelease',[10,1000]]]);
   const labels = {gain:'gain', low:'low EQ', mid:'mid EQ', high:'high EQ', pan:'pan', fadeIn:'fade in', fadeOut:'fade out', compress:'compression', space:'room', limit:'peak protection'};
   const round = n => Math.round(n * 1000) / 1000;
   const id = i => 'T' + (i + 1);
@@ -20,6 +27,12 @@
     return i < 0 && mix.tracks.length === 1 ? 0 : i;
   }
   function format(key, n) {
+    if (n === undefined) return 'default';
+    if (key.endsWith('Hz')) return n+' Hz';
+    if (key.endsWith('Q')) return String(n);
+    if (key === 'ratio') return n+':1';
+    if (['attack','release','limiterRelease'].includes(key)) return n+' ms';
+    if (key === 'ceiling') return n+' dBTP';
     if (key === 'limit') return n ? 'on' : 'off';
     if (key === 'space' || key === 'compress') return round(n)+'%';
     if (key === 'pan') return n === 0 ? 'center' : round(Math.abs(n) * 100) + '% ' + (n < 0 ? 'L' : 'R');
@@ -55,32 +68,33 @@
       const master = edit.track === 'master';
       const i = tracks.findIndex((_,j) => id(j) === edit.track);
       if (!master && i < 0) fail('Unknown track. Copy the current mix and try again.');
-      const t = master ? {gain:next.master, limit:!!next.limit} : next.tracks[i];
+      const t = master ? next : next.tracks[i];
+      if (master && 'limiterRelease' in edit && !('ceiling' in edit) && t.ceiling === undefined)
+        fail('Set a true peak ceiling before changing limiter release.');
       const parts = [];
       for (const [key, value] of Object.entries(edit)) {
         if (key === 'track') continue;
         if (master && key === 'limit') {
           if (typeof value !== 'boolean') fail('Master peak protection must be true or false.');
-          if (value !== t.limit) parts.push(labels[key]+' '+format(key,t.limit)+' → '+format(key,value));
+          if (value !== !!t.limit) parts.push(labels[key]+' '+format(key,t.limit)+' → '+format(key,value));
           t.limit = value;
           continue;
         }
-        if (!limits.has(key) || (master && key !== 'gain'))
+        const ranges = master ? masterLimits : trackLimits;
+        if (!ranges.has(key))
           fail('Use track gain, pan, EQ, fades, room and compression or master gain and peak protection.');
-        const [min, max] = limits.get(key);
+        const [min, max] = ranges.get(key);
+        const label = labels[key] || key;
         if (!Number.isFinite(value) || value < min || value > max)
-          fail('Invalid ' + labels[key] + '. ' + (max === Infinity ? 'Use a positive duration in seconds.' : 'Use a number from ' + min + ' to ' + max + '.'));
+          fail('Invalid ' + label + '. ' + (max === Infinity ? 'Use a positive duration in seconds.' : 'Use a number from ' + min + ' to ' + max + '.'));
         const n = round(value);
-        const prev = t[key] ?? 0;
-        if (Math.abs(n-prev) < 0.0005) continue;
-        t[key] = n;
-        parts.push(labels[key] + ' ' + format(key,prev) + ' → ' + format(key,n));
+        const field = master && key === 'gain' ? 'master' : key;
+        const prev = t[field] ?? (limits.has(key) ? 0 : undefined);
+        if (prev !== undefined && Math.abs(n-prev) < 0.0005) continue;
+        t[field] = n;
+        parts.push(label + ' ' + format(key,prev) + ' → ' + format(key,n));
       }
-      if (master) {
-        next.master = t.gain;
-        if ('limit' in edit) next.limit = t.limit;
-      }
-      else if (t.fadeIn !== tracks[i].fadeIn || t.fadeOut !== tracks[i].fadeOut) {
+      if (!master && (t.fadeIn !== tracks[i].fadeIn || t.fadeOut !== tracks[i].fadeOut)) {
         // Allow at most half a millisecond of rounding at a source boundary.
         const excess = (t.fadeIn || 0) + (t.fadeOut || 0) - length(t);
         if (excess > 0.0005001) fail('The fades overlap on track ' + (i+1) + '. Shorten one fade.');
@@ -306,6 +320,7 @@
       return {
         track:id(i), role:role(t.name), start:numeric(t.start), end:numeric(end(t)), mute:!!t.mute, solo:!!t.solo,
         ...Object.fromEntries([...limits.keys()].map(k=>[k,numeric(t[k] ?? 0)])),
+        ...Object.fromEntries([...processing.keys()].filter(k=>Number.isFinite(t[k])).map(k=>[k,numeric(t[k])])),
         sourceRms:numeric(t.stats?.rms), sourcePeak:numeric(t.stats?.peak),
         bass:numeric(t.stats?.bass), midBand:numeric(t.stats?.mid), treble:numeric(t.stats?.treble)
       };
@@ -314,11 +329,14 @@
       'Propose conservative mix changes. You have settings and whole-source dBFS measurements only. You cannot hear the audio.',
       'Return ONLY JSON using this schema example: {"edits":[{"track":"T1","gain":-2},{"track":"master","gain":-1}]}',
       'One edit per affected track. Absolute values only. Use just the keys to change. No other fields or commentary.',
-      'Allowed: gain (-60 to 12 dB), low, mid, high (each -12 to 12 dB), pan (-1 left to 1 right), fadeIn, fadeOut (linear, seconds, nonnegative, sum <= end minus start). Track compress (compression) and space (room reverb) are numbers from 0 to 100 percent. Master accepts gain and limit (boolean -1 dBFS peak protection) only.',
+      'Allowed: gain (-60 to 12 dB), low, mid, high (each -12 to 12 dB), pan (-1 left to 1 right), fadeIn, fadeOut (linear, seconds, nonnegative, sum <= end minus start). Track compress (compression blend) and space (room reverb) use 0 to 100 percent.',
+      'Optional track EQ: lowHz 30-500, midHz 100-12000, highHz 2000-20000, lowQ, midQ, highQ 0.3-4. Any threshold (-60 to 0 dB), ratio (1-20), attack (0.1-100 ms) or release (10-1000 ms) switches from legacy to stereo linked compression.',
+      'Master accepts gain, limit (boolean enable), ceiling (-12 to 0 dBTP, switches legacy clipping to true peak limiting), limiterRelease (10-1000 ms, requires ceiling). Preserve legacy modes unless asked to change them.',
       'Roles are hints from labels. Use only identified tracks for instrument-specific effects. If the requested instrument is missing, return an empty edits array. Bass, midBand and treble are whole-source band RMS in dBFS.',
       'For a full mix review all audible tracks, balance relative levels, adjust EQ, compression, pan and room where useful, preserve active effects, and set headroom with master limit true. For mastering alone modify only master.',
       'For a crossfade use the actual partial overlap duration as outgoing fadeOut and incoming fadeIn. Do not fade stacked stems. Prefer cuts for headroom. If impossible, return {"edits":[]}.',
-      JSON.stringify({request,selected:selected < 0 ? null : id(selected),master:{gain:round(mix.master),limit:!!mix.limit},tracks})
+      JSON.stringify({request,selected:selected < 0 ? null : id(selected),master:{gain:round(mix.master),limit:!!mix.limit,
+        ...Object.fromEntries(['ceiling','limiterRelease'].filter(k=>Number.isFinite(mix[k])).map(k=>[k,round(mix[k])]))},tracks})
     ].join('\n');
   }
 

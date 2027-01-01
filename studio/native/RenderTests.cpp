@@ -39,6 +39,33 @@ void renderTest() {
     std::vector<float> l(rate), r(rate);
     const auto whole = parseRenderRange(request, s.end);
     require(renderRange(s, whole, l.data(), r.data(), cancel), "Full render interrupted");
+    require(!s.mix.ceiling && !s.mix.tracks[0].compressor, "Legacy settings activated a new processor");
+    auto bus = request["mix"];
+    auto track = bus["tracks"][0];
+    auto reject = [&](juce::var& target, const char* key, juce::var invalid) {
+        target.getDynamicObject()->setProperty(key, invalid);
+        try { parseSession(request, {{"pcm",source}}, true); }
+        catch (const std::runtime_error&) {
+            target.getDynamicObject()->removeProperty(key);
+            return;
+        }
+        throw std::runtime_error("Accepted an invalid processor setting");
+    };
+    reject(bus, "ceiling", .01);
+    reject(bus, "limiterRelease", false);
+    reject(track, "lowHz", 0);
+    reject(track, "midQ", .29);
+    reject(track, "highHz", 20001);
+    reject(track, "threshold", "-18");
+    reject(track, "ratio", .9);
+    reject(track, "attack", 0);
+    reject(track, "release", 1001);
+    track.getDynamicObject()->setProperty("midHz", 1000);
+    bus.getDynamicObject()->setProperty("limiterRelease", 80);
+    const auto classic = parseSession(request, {{"pcm",source}}, true);
+    std::vector<float> aClassic(rate), bClassic(rate);
+    require(renderRange(classic, whole, aClassic.data(), bClassic.data(), cancel) &&
+            aClassic == l && bClassic == r, "Dormant controls changed a legacy render");
     require(std::abs(l[200]) > .1f && std::abs(r[200]) > .05f, "Monitor leaked into bounce");
     require(std::any_of(l.begin() + 16500, l.begin() + 20000,
             [](float v) { return std::abs(v) > .001f; }), "Missing room tail after source");

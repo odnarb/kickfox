@@ -144,6 +144,21 @@ test('natural language bass, treble, instrument and spatial commands respect sco
   assert.equal(ask('add space').mix.tracks[0].space,15);
   assert.equal(ask('compress this track',stems,1).mix.tracks[1].compress,20);
 });
+test('quick mix, mastering and private prompts preserve existing processing modes',()=>{
+  const session=structuredClone(original);
+  const track={lowHz:140,midHz:800,highHz:7000,lowQ:.8,midQ:1.8,highQ:.5,
+    threshold:-22,ratio:3,attack:7,release:110,compress:35};
+  Object.assign(session.tracks[0],track);
+  Object.assign(session,{ceiling:-1.5,limiterRelease:250,limit:true});
+  const snapshot=JSON.parse(prompt('Balance tracks',session).split('\n').at(-1));
+  assert.ok(!('threshold' in snapshot.tracks[1]));
+  for(const state of [snapshot,ask('Mix the session',session).mix,ask('Master the mix',session).mix]){
+    for(const [key,value] of Object.entries(track))assert.equal(state.tracks[0][key],value);
+    const master=state===snapshot?state.master:state;
+    assert.equal(master.ceiling,-1.5);
+    assert.equal(master.limiterRelease,250);
+  }
+});
 test('role and band context, JSON dynamics controls and master protection stay bounded',()=>{
   const stems=structuredClone(original);
   Object.assign(stems.tracks[0],{name:'my_private-piano.wav',compress:5,space:7});

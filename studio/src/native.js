@@ -1,12 +1,18 @@
 // WebView2 transports planar PCM in shared memory. Only the JUCE host owns
 // playback and rendering. Use WebView2 for decoding, EQ plots and WAV I/O.
-(() => {
+// Missing controls are meaningful. Never materialize defaults during recall.
+const fxDefaults={lowHz:150,midHz:1000,highHz:6000,lowQ:Math.SQRT1_2,midQ:1,highQ:Math.SQRT1_2,
+  threshold:-18,ratio:4,attack:10,release:100,ceiling:-1,limiterRelease:100}
+const eqParams=['lowHz','midHz','highHz','lowQ','midQ','highQ']
+const compParams=['threshold','ratio','attack','release'],limitParams=['ceiling','limiterRelease']
+const usesCompressor=t=>compParams.some(k=>t[k]!=null)
+;(() => {
   'use strict'
   const RATE=48000
   const PACKET=10*RATE
   const frames=s=>Math.round(s*RATE)
   const silent={left:0,right:0,tracks:Object.create(null)}
-  const fields=['id','start','in','out','fadeIn','fadeOut','gain','pan','low','mid','high','compress','space','mute','solo']
+  const fields=['id','start','in','out','fadeIn','fadeOut','gain','pan','low','mid','high','compress','space','mute','solo',...eqParams,...compParams]
 
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 
@@ -243,10 +249,12 @@
       // before yielding, and keep filenames and analysis out of the protocol.
       const tracks=mix.tracks.map(t=>{
         const track={media:buffers.get(t.media)}
-        for(const field of fields)track[field]=t[field]
+        for(const field of fields)if(t[field]!==undefined)track[field]=t[field]
         return track
       })
-      return {tracks,master:mix.master,limit:mix.limit,monitor:mix.monitor||0}
+      const snapshot={tracks,master:mix.master,limit:mix.limit,monitor:mix.monitor||0}
+      for(const key of limitParams)if(mix[key]!==undefined)snapshot[key]=mix[key]
+      return snapshot
     }
 
     get playing(){return !!this.session&&!this.session.preview}

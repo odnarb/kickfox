@@ -11,6 +11,9 @@ double number(const var& v, double low, double high) {
     require(n >= low && n <= high, "Mix control is outside its supported range.");
     return n;
 }
+void optionalControl(const var& object, const juce::Identifier& name, double& value, double low, double high) {
+    if (object.hasProperty(name)) value = number(object[name], low, high);
+}
 int frames(const var& v) {
     return static_cast<int>(std::round(number(v, 0, 1200.001) * rate));
 }
@@ -48,6 +51,8 @@ Session resolveSession(const var& request, const ResolveAudio& resolve, bool off
     Session s;
     s.mix.master = (float)number(mix["master"], -60, 12);
     s.mix.limit = flag(mix["limit"]);
+    if (mix.hasProperty("ceiling")) s.mix.ceiling = number(mix["ceiling"], -12, 0);
+    optionalControl(mix, "limiterRelease", s.mix.limiterRelease, 10, 1000);
     // Both export and analysis ignore listening compensation and playback loops.
     if (!offline) s.mix.monitor = (float)number(mix["monitor"], -160, 0);
     std::set<juce::String> ids;
@@ -70,7 +75,21 @@ Session resolveSession(const var& request, const ResolveAudio& resolve, bool off
         t.low = (float)number(item["low"], -12, 12);
         t.mid = (float)number(item["mid"], -12, 12);
         t.high = (float)number(item["high"], -12, 12);
+        optionalControl(item, "lowHz", t.lowHz, 30, 500);
+        optionalControl(item, "midHz", t.midHz, 100, 12000);
+        optionalControl(item, "highHz", t.highHz, 2000, 20000);
+        optionalControl(item, "lowQ", t.lowQ, .3, 4);
+        optionalControl(item, "midQ", t.midQ, .3, 4);
+        optionalControl(item, "highQ", t.highQ, .3, 4);
         t.compress = (float)number(item["compress"], 0, 100);
+        if (item.hasProperty("threshold") || item.hasProperty("ratio") ||
+            item.hasProperty("attack") || item.hasProperty("release")) {
+            auto& c = t.compressor.emplace();
+            optionalControl(item, "threshold", c.threshold, -60, 0);
+            optionalControl(item, "ratio", c.ratio, 1, 20);
+            optionalControl(item, "attack", c.attack, .1, 100);
+            optionalControl(item, "release", c.release, 10, 1000);
+        }
         t.space = (float)number(item["space"], 0, 100);
         t.mute = flag(item["mute"]);
         t.solo = flag(item["solo"]);
@@ -111,12 +130,12 @@ bool renderRange(const Session& s, RenderRange range, float* left, float* right,
     float discardL[block], discardR[block];
     for (int n = 0; n < range.firstFrame; n += block) {
         if (cancelled.load()) return false;
-        mixer.process(discardL, discardR, std::min(block, range.firstFrame - n), n, nullptr);
+        mixer.process(discardL, discardR, std::min(block, range.firstFrame - n), n, s.end);
     }
     for (int n = 0; n < range.frameCount; n += block) {
         if (cancelled.load()) return false;
         mixer.process(left + n, right + n, std::min(block, range.frameCount - n),
-                      range.firstFrame + n, nullptr);
+                      range.firstFrame + n, s.end);
     }
     return !cancelled.load();
 }

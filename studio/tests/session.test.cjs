@@ -251,6 +251,88 @@ test('Packed session audio matches the browser decoder, trimmed production clips
   })
 })
 
+test('Processor edits reach playback, render, recall and project validation without upgrading old mixes', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const read = () => page.evaluate(() => mix)
+  const set = async (key,value) => {
+    const field = page.locator('[data-fx='+key+']')
+    await field.fill(String(value))
+    await field.press('Enter')
+  }
+  const initial = await read()
+  await page.keyboard.press('2')
+  await page.click('#play')
+  await page.waitForFunction(() => window.lastPlayback)
+  await page.click('[data-processor=eq]')
+  const {x,y} = await page.locator('#curve').evaluate(c => {
+    const box = c.getBoundingClientRect(), a = c.anchors[1]
+    return {x:box.x+a.x, y:box.y+a.y}
+  })
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+40,y-12,{steps:5})
+  await page.mouse.up()
+  const drawn = (await read()).tracks[0]
+  assert.ok(drawn.midHz>1000 && drawn.mid>0)
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await read(),initial)
+  await set('midHz',2400)
+  await set('midQ',1.8)
+  await set('mid',3)
+  await page.click('.fxBack')
+  await page.click('[data-processor=compressor]')
+  await page.click('[data-algorithm=custom]')
+  for(const [k,v] of Object.entries({threshold:-26,ratio:3.5,attack:1.2,release:250,compress:72}))await set(k,v)
+  await page.click('.stereoStatus')
+  await page.click('[data-algorithm=custom]')
+  await set('ceiling',-2.5)
+  await set('limiterRelease',180)
+  await page.check('#fxEnabled')
+  await page.waitForFunction(() => lastPlayback.limit && lastPlayback.ceiling===-2.5)
+  const processed = await read()
+  assert.deepEqual(processed.tracks[1],initial.tracks[1])
+  assert.deepEqual(processed.tracks[0],{...initial.tracks[0],midHz:2400,midQ:1.8,mid:3,threshold:-26,ratio:3.5,attack:1.2,release:250,compress:72})
+  assert.equal(processed.limiterRelease,180)
+  assert.equal(await page.evaluate(async()=>{
+    await engine.render(mix)
+    return engine.playing && lastRender.ceiling===-2.5 && lastRender.limiterRelease===180 &&
+      JSON.stringify(lastRender.tracks)===JSON.stringify(lastPlayback.tracks) &&
+      lastRender.tracks[0].midQ===1.8 && lastRender.tracks[0].attack===1.2 &&
+      !('threshold' in lastRender.tracks[1])
+  }),true)
+  await page.click('#play')
+  await page.click('[data-act=versions]')
+  await page.click('[data-act=versionSave]')
+  await page.click('[data-act=resume][data-index="0"]')
+  assert.deepEqual(await read(),initial)
+  await page.click('[data-act=versions]')
+  await page.click('[data-act=resume][data-index="1"]')
+  assert.deepEqual(await read(),processed)
+  assert.equal(await page.evaluate(async()=>{
+    const bytes=await projectBlob()
+    for(const [key,value] of [['attack',0],['highHz',21000],['midQ',null],['ceiling',1],['limiterRelease','20']]){
+      const data=await readProject(bytes)
+      const m=data.versions[1].mix
+      const target=limitParams.includes(key)?m:m.tracks[0]
+      target[key]=value
+      try{await openSnapshot(data);return false}catch(e){if(!/Invalid/.test(e.message))throw e}
+    }
+    await openSnapshot(await readProject(bytes))
+    return mix.ceiling===-2.5 && mix.tracks[0].threshold===-26 &&
+      project.versions[1].mix.tracks[0].midHz===2400 && !('ceiling' in project.versions[0].mix)
+  }),true)
+  await page.click('[data-processor=compressor]')
+  await page.click('[data-algorithm=classic]')
+  assert.equal((await read()).tracks[0].threshold,undefined)
+  await page.click('header [data-act=undo]')
+  assert.equal((await read()).tracks[0].threshold,-26)
+  assert.deepEqual(errors,[])
+})
+
 test('Loop, A/B, fader and EQ stay on one transport and selected channel', async t => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   t.after(() => browser.close())

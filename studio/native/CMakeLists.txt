@@ -131,6 +131,9 @@ set_tests_properties(draft_relaunch PROPERTIES TIMEOUT 220)
 add_test(NAME flac_download COMMAND "${Python3_EXECUTABLE}" -B
     "${kit}/tests/flac_export.py" "$<TARGET_FILE:KickfoxStudio>")
 set_tests_properties(flac_download PROPERTIES TIMEOUT 165)
+add_test(NAME processor_download COMMAND "${Python3_EXECUTABLE}" -B
+    "${kit}/tests/flac_export.py" "$<TARGET_FILE:KickfoxStudio>" --processors)
+set_tests_properties(processor_download PROPERTIES TIMEOUT 165)
 
 install(TARGETS KickfoxStudio KickfoxEffects RUNTIME DESTINATION . COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION . RENAME ASIO-LICENSE.txt COMPONENT Studio)
