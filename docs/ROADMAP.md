@@ -14,6 +14,17 @@ The [Windows editor](../studio/README.md) is at 0.5. The [Android and web player
 | **0.9 · Connected listening** | Pair devices by QR code, transfer over local Wi-Fi, compare versions on Android and return timestamped notes. Pilot private sync and revocable review links. | Retry an interrupted transfer without duplicates. Preserve the old version and active queue. Return feedback to the correct revision. |
 | **1.0 · Release** | Test hardware, migration and recovery. Prepare a signed installer, updates, licensing review and a musician beta. Add accounts and billing only if the service pilot warrants them. | A new user can install, finish a mix, review it on a phone, update Studio and reopen the original project. Local editing and playback keep working offline. |
 
+### Remaining work for 0.6
+
+The five-minute, five-source edit, save, forced exit, reopen and render scenario passes. Windows disk playback, recording, incremental drafts, take recovery, WAV and FLAC export, and independent 48 kHz meter checks are in place. The remaining product work is in the [mixer](../studio/native/Mixer.cpp).
+
+1. **Parametric EQ.** The existing low shelf, bell and high shelf are fixed at 150 Hz, 1 kHz and 6 kHz. Add frequency and bandwidth controls, preserve old projects and compare playback with exports.
+2. **Compression.** The current amount control blends a fixed compressor. Expose threshold, ratio, attack and release, and show gain reduction so a listener can see what the compressor is doing.
+3. **Limiting.** The current master uses a soft sample ceiling. Add an adjustable limiter and verify its output against the true-peak meter. Keep the current processing for saved mixes until explicitly changed.
+4. **Release checks.** Exercise the new controls through undo, version recall, AI review and portable projects. Repeat the five-source test with processing active. Test slow storage, device disconnect and physical multichannel capture, then package the Windows build.
+
+The local phone review experiment can run alongside this work. Live plug-in chains, buses and overdubbing remain in 0.7.
+
 ## Music as a Service
 
 **First experiment alongside 0.6** — Send an approved render to a paired phone on the same network. A listener leaves “bass covers the piano” at 2:14. Studio opens that moment in the exact revision, even if a newer mix exists. The creator can request a change, compare it and decide what to keep.
@@ -42,7 +53,7 @@ Start each experiment in a separate worktree with its own build directory, test 
 | Experiment | How tightly coupled? | First comparison |
 | --- | --- | --- |
 | **Loudness** | Low for an independent checker. Replacing the meter also affects mastering and AI decisions. | Run [libebur128](https://github.com/jiixyj/libebur128) beside [Studio's meter](../studio/src/analysis.js) on identical PCM. Investigate disagreements against reference signals. |
-| **Lossless export** | Low at the encoder boundary. Player compatibility varies. | [Native FLAC](../studio/native/FlacExport.cpp) passes decoded sample and tag checks. Verify seeking and playback on the actual Android player. |
+| **Lossless export** | Low at the encoder boundary. Player compatibility varies. | [Native FLAC](../studio/native/FlacExport.cpp) passes decoded sample and tag checks. The Samsung seek test now checks the actual audio after a seek. Repeat on more Android decoders. |
 | **Time and pitch** | Moderate for an offline render. Live stretching affects latency, automation and timeline alignment. | Audition [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) on drums, piano and sustained chords. Check transients, duration and loop seams. |
 | **Disk streaming** | Deep. [Playback](../studio/native/DiskPlayback.cpp), [recording](../studio/native/Capture.cpp) and [project saves](../studio/src/sessions.js) have different timing and retention needs. | Check slow disks, cancellation, recovery and sample accuracy against the original in-memory mixer. |
 | **Sequencing engine** | Deep. [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) would touch transport, routing, plug-in state, rendering and project recall. | Reproduce one two-take crossfade and one multitrack session in a standalone prototype. Compare behavior and migration cost before proposing adoption. |
@@ -95,7 +106,9 @@ The [relaunch test](../studio/tests/draft_recovery.js) interrupts a replacement 
 
 **Android playback.** On a Samsung SM-G970U running API 31, a temporary Kickfox build played the same 118-second Studio export at zero app volume using Expo Audio, Media3 1.9.1 and Samsung's FLAC decoder. The file hash matched the desktop export. Android AudioTrack reported all 5,664,000 frames delivered at 48 kHz on uninterrupted playback. The player displayed the expected Unicode credits and 1:58 duration. The test supplied the file directly to the import flow with Studio's artist and title filename. It skipped the system picker and did not test embedded-tag fallback or audible quality.
 
-Replay and seeks to 60 and 113 seconds worked. The last seek delivered 236,800 frames through the end, 3,200 fewer than exactly five seconds. This is consistent with starting at the next 4,096-frame boundary, about 67 ms late. Use WAV for timing-critical checks. Separately, the stock Android file reader fed the same codec 1,267 packets and missed the last 3,328 frames on uninterrupted playback. Feeding all 1,383 frame-aligned packets matched the complete 16-bit reference. Media3's extractor matched every packet and both tags in the desktop JVM check.
+The original 113-second seek delivered 236,800 frames through the end. Media3 skipped the 3,200 frames remaining in the block containing the target. The [Android player](ANDROID.md#local-flac-seeking) now reads one extra block and trims decoded PCM at the requested time. The same phone delivered all 240,000 expected frames. At 113, 113.123, 115.2, 116.001 and 117.5 seconds the PCM through the end matched the corresponding FFmpeg reference exactly. Active forward and backward seeks to 60 and 2 seconds also matched. These checks used a muted, isolated build with test-only checksums.
+
+Separately, the stock Android file reader fed the same codec 1,267 packets and missed the last 3,328 frames on uninterrupted playback. Feeding all 1,383 frame-aligned packets matched the complete 16-bit reference. Media3's extractor matched every packet and both tags in the desktop JVM check. Other Android players may still behave differently.
 
 **Meter checks.** [Sixteen deterministic cases](../studio/tests/meter_reference.test.cjs) compare integrated loudness and sample peak to fixed libebur128 1.2.6 references. Whole-buffer and streamed results agree exactly. The five intersample overload cases agree with FFmpeg within 0.06 dB, including a pair at the very end and a 20 kHz signal. These tests cover the 48 kHz editor path. The UI continues to label true peak as an estimate.
 

@@ -3,6 +3,13 @@
   "private": true,
   "version": "1.0.0",
   "main": "index.ts",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-audio"]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",

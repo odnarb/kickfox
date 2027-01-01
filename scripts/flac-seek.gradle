@@ -1,0 +1,33 @@
+// Expo's playlist owns its ExoPlayer and has no player-factory option. Build
+// only expo-audio from source and customize its builder in a generated copy.
+def audio = project(':expo-audio')
+def sources = audio.file('src/main/java')
+def local = rootProject.file('../player-native')
+def output = audio.layout.buildDirectory.dir('generated/kickfoxAudio')
+def builder = 'player = ExoPlayer.Builder(context)'
+def factory = '.setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory))'
+def generate = audio.tasks.register('prepareKickfoxAudio', Sync) {
+    from(sources) {
+        filesMatching('expo/modules/audio/AudioPlaylist.kt') {
+            filter { line ->
+                line.replace(builder, 'player = ExoPlayer.Builder(context, KickfoxRenderers(context))')
+                    .replace(factory, '.setMediaSourceFactory(KickfoxSources(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)))')
+            }
+        }
+    }
+    from(local) { include '*.kt' }
+    into(output)
+    doFirst {
+        def playlist = new File(sources, 'expo/modules/audio/AudioPlaylist.kt').getText('UTF-8')
+        if (playlist.count(builder) != 1 || playlist.count(factory) != 1) {
+            throw new GradleException('Review Kickfox seeking against the new expo-audio player builder.')
+        }
+    }
+}
+audio.plugins.withId('com.android.library') {
+    audio.androidComponents.finalizeDsl { dsl ->
+        dsl.sourceSets.main.java.setSrcDirs([output])
+        dsl.sourceSets.test.java.srcDir(rootProject.file('../tests/flac-seek'))
+    }
+    audio.tasks.named('preBuild').configure { dependsOn(generate) }
+}

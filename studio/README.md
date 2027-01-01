@@ -131,7 +131,7 @@ The true-peak meter estimates intersample peaks at four times the 48 kHz sample 
 | Format | When to choose it |
 | --- | --- |
 | WAV | Default stereo master at 48 kHz, 24-bit PCM. Use it when exact playback timing across devices matters. |
-| FLAC | Lossless stereo at 48 kHz, 24 bits with title and artist tags. Compression varies with the material. [Kickfox on a Samsung](../docs/ROADMAP.md#first-results-for-06) delivered the full 118-second test export. Seeking can land on a nearby audio block. Keep the suggested filename so Kickfox recognizes the credits. |
+| FLAC | Lossless stereo at 48 kHz, 24 bits with title and artist tags. Compression varies with the material. [Kickfox on a Samsung](../docs/ROADMAP.md#first-results-for-06) delivered the full 118-second export and matched the reference audio after seeking. Keep the suggested filename so Kickfox recognizes the credits. |
 | MP3 | Tagged 256 kbps listening copy. Requires FFmpeg and may include encoder padding. |
 
 Copy the file to Android. In Kickfox use **Library → Import**. Add it to an existing playlist with **Edit playlist**. To create a one-song playlist you can instead restore the exported playlist JSON after importing the audio. Confirm playback on the actual phone before marking it checked.

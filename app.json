@@ -33,6 +33,7 @@
     },
     "plugins": [
       "./scripts/withWindowsCMake.cjs",
+      "./scripts/withFlacSeek.cjs",
       [
         "expo-audio",
         {

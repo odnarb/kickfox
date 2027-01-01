@@ -10,6 +10,16 @@ The app ID is `com.odnarb.kickfox`. Version 1.0.0 uses version code 1. The local
 
 The preview uses the Expo template's Android debug key with a release-mode bundle. It is for local testing. A production signature normally requires uninstalling a test-signed build with the same ID. Save your originals, playlist links and library backup first.
 
+## Local FLAC seeking
+
+The [Expo plugin](../scripts/withFlacSeek.cjs) connects the [Android build](../scripts/flac-seek.gradle) to the playlist's ExoPlayer builder. Expo compiles `expo-audio` from source on Android. The build customizes a generated copy, leaving the installed package unchanged. After upgrading Expo Audio or Media3, verify the builder hook and repeat the on-device check. The current integration targets Expo Audio 58.0.12 and Media3 1.9.1.
+
+For a local FLAC, [the media source](../player-native/KickfoxSources.kt) requests one block of preroll using the file's STREAMINFO. The player clock keeps the requested position. [The renderer](../player-native/KickfoxRenderers.kt) trims the overlapping decoded buffer once, using the actual output sample rate and frame size. It leaves whole earlier buffers to Media3. Seek requests still have millisecond resolution.
+
+After prebuild, run `gradlew.bat :expo-audio:testDebugUnitTest --tests expo.modules.audio.FlacSeekTest` from `android/` on Windows. [Regression cases](../tests/flac-seek/FlacSeekTest.kt) cover the 113-second seek, short final blocks, invalid headers, several PCM layouts and 44.1, 48 and 96 kHz.
+
+For the device check, export the [118-second Studio fixture](../studio/tests/flac_export.py) with `--long`. In a muted test build, seek during playback and while paused. Compare the PCM accepted by the audio sink with an independent decode sliced at each requested position. At 113 seconds expect 240,000 stereo frames through the end. A correct playhead or elapsed time alone cannot confirm this. See the [Samsung results](ROADMAP.md#first-results-for-06).
+
 ## Release checklist
 
 - Verify the package registration and signing credentials. Use the production profile in [eas.json](../eas.json) for a signed Android App Bundle. Keep private credentials outside the repository. Increment versionCode on subsequent releases.
