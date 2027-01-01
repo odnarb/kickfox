@@ -85,7 +85,9 @@ const usesCompressor=t=>compParams.some(k=>t[k]!=null)
       view.addEventListener('message',e=>{
         const m=e.data
         if(typeof m==='string')return // Native window actions are separate from audio replies.
-        if(m.op==='fault'){
+        if(m.op==='download'){
+          this.onDownload?.(m)
+        }else if(m.op==='fault'){
           this.session=null
           this.report(Error(m.error))
         }else if(m.op==='meter'){

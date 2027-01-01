@@ -43,6 +43,7 @@ CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFET
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
 - [Recording](native/Capture.cpp) uses a two-second queue per input and a separate disk writer. Eight inputs use about 2.93 MiB for the sample queue. The [Windows recording store](native/TakeStore.cpp) tracks the original input numbers and start frame. After stop or recovery, one-second packets become mono 24-bit WAVs. The store keeps the audio until the draft transaction commits or the user discards the take.
+- Studio checks the open endpoints when Windows reports a device change. Losing an active endpoint, a driver error or two seconds without audio callbacks interrupts the stream. The editor shows a [partial take decision](PRODUCTION.md#record-a-take) after pending writes finish. The disk worker can finish an outstanding Windows I/O call before it stops.
 - Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
 
 ## Demo session
@@ -170,6 +171,21 @@ These are the original Windows results for Studio 0.5 before integration with th
 ## Source and checks
 
 **Native build** — Run `python studio/build_windows.py` on Windows to exercise the actual C++ mixer, transport and EXE startup with and without the helper. CMake packs the editor into its binary directory. The WebView2 resource is staged with the executable. Only the Windows app can play or render a project.
+
+**Storage and device checks** — The native build runs [playback stalls](native/DiskTests.cpp) and [recording stress](native/RecordingTests.cpp) with temporary files, deterministic delays and synthetic inputs. The capture test compares every sample after 30 queue fills. It also checks overflow, failed writes, device removal during a backlog, recovery of inputs 1 and 3, and reopening. The project tests cover slow and interrupted transfers, and WebView2 confirms an actual portable save in an isolated profile.
+
+For a supervised WASAPI unplug test, close other audio work and run these commands from the repository root. Use the exact input name printed by the first command. The probe opens the named input and stereo output, discards all samples and sends silence to the output. It never starts during the automated suite.
+
+```powershell
+$probe = '.\.work\native\Release\transport_tests.exe'
+& $probe --list-inputs
+$inputName = Read-Host 'Exact WASAPI input name'
+& $probe --test-disconnect $inputName
+# Unplug when the probe reports callbacks. Reconnect after it confirms removal.
+& $probe --test-input $inputName
+```
+
+The disconnect probe allows 45 seconds. The reconnect probe requires 48,000 frames. For the separate multichannel check, use a single interface with two independent inputs and stereo output at 48 kHz. Arm **Inputs 1 + 2**. Feed each input separately, then together. Check channel order, duration and alignment after a sustained take, an unplug, a partial save and a project reopen.
 
 **Lossless export** — The native build runs [a desktop download test](tests/flac_export.py) for WAV and FLAC using identical synthetic stereo audio. Install FFmpeg and FFprobe to enable independent checks of every 24-bit sample, the final frame and Unicode credits. Without them the test checks the native verification result, header, tags and download.
 

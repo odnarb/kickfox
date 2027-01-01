@@ -32,7 +32,8 @@ async function deviceDialog(recording){
     '<section id="devicePlan"><div class="two"><label>Driver<select id="audioDriver"><option value="wasapi">WASAPI</option><option value="asio">ASIO</option></select></label>'+
     '<label>Buffer<select id="audioBuffer">'+[0,32,64,128,256,512,1024,2048,4096].map(n=>'<option value="'+n+'">'+(n?n+' samples':'Automatic')+'</option>').join('')+'</select></label></div>'+
     '<div class="two"><label>Stereo output<select id="audioOut"></select></label><label>Recording input<select id="audioIn"></select></label></div>'+
-    '<p id="audioStatus" role="status">Looking for audio devices…</p>'+
+    '<div class="row"><p id="audioStatus" class="grow" role="status">Looking for audio devices…</p>'+
+    '<button id="refreshAudio" type="button" title="Refresh audio devices" aria-label="Refresh audio devices" disabled>'+icon('refresh-cw',15)+'Refresh</button></div>'+
     (recording?'<section class="armPanel"><div class="armHead"><h3>Record at '+fmt(start)+'</h3><small>Mono · 48 kHz · 24-bit</small></div>'+
       '<div class="armControls"><label>Input numbers<input id="audioArmed" value="1" aria-describedby="takeLimit" placeholder="1, 2, 3, 4"></label>'+
       '<button class="line" data-arm="1">Input 1</button><button class="line" data-arm="1, 2">Inputs 1 + 2</button></div>'+
@@ -43,6 +44,7 @@ async function deviceDialog(recording){
   dialog.classList.add('deviceDialog')
   const driver=$('#audioDriver'),buffer=$('#audioBuffer'),output=$('#audioOut'),input=$('#audioIn')
   const status=$('#audioStatus'),apply=$('#deviceApply'),armed=$('#audioArmed')
+  const rescan=$('#refreshAudio')
   const visible=()=>dialog.open&&apply.isConnected
   const asio=()=>driver.value==='asio'
   function update(){
@@ -61,8 +63,9 @@ async function deviceDialog(recording){
       apply.disabled=true
     }
   }
-  async function refresh(initial=false){
-    driver.disabled=apply.disabled=output.disabled=input.disabled=true
+  async function refresh(initial=false,preserve=false){
+    const previous=preserve?{output:output.value,input:input.value}:null
+    rescan.disabled=driver.disabled=apply.disabled=output.disabled=input.disabled=true
     status.textContent='Looking for audio devices…'
     try{
       const s=await engine.request('audioSettings',initial?{}:{asio:asio()})
@@ -73,13 +76,15 @@ async function deviceDialog(recording){
       input.replaceChildren(new Option(s.asio?'Same interface as output':'Off',''))
       for(const name of s.outputs)output.add(new Option(name,name))
       for(const name of s.inputs)input.add(new Option(name,name))
-      output.value=s.outputs.includes(s.output)?s.output:''
-      input.value=s.inputs.includes(s.input)?s.input:''
+      const selected=previous||s
+      output.value=s.outputs.includes(selected.output)?selected.output:''
+      input.value=s.inputs.includes(selected.input)?selected.input:''
       output.disabled=false;input.disabled=s.asio
       status.textContent=s.asio&&!s.outputs.length?'No ASIO driver found. Choose WASAPI or install the interface driver.':deviceStatus(s)
       update()
-    }finally{driver.disabled=false}
+    }finally{driver.disabled=rescan.disabled=false}
   }
+  rescan.onclick=()=>refresh(false,true).catch(error)
   driver.onchange=()=>refresh().catch(error)
   output.onchange=input.onchange=update
   if(armed){
@@ -94,7 +99,7 @@ async function deviceDialog(recording){
     try{
       const plan=recording?recordingPlan(armed.value,start):null
       const config={asio:asio(),buffer:+buffer.value,output:output.value,input:input.value}
-      apply.disabled=driver.disabled=output.disabled=input.disabled=buffer.disabled=true
+      rescan.disabled=apply.disabled=driver.disabled=output.disabled=input.disabled=buffer.disabled=true
       for(const el of $$('#audioArmed,[data-arm]'))el.disabled=true
       engine.pause()
       await engine.request('configureAudio',config)
@@ -108,11 +113,11 @@ async function deviceDialog(recording){
         if(!visible())return
       }
       const s=await engine.request('recordStart',plan)
-      if(!visible()){await engine.request('recordCancel');return}
+      if(!visible()){await stopCapture(false);return}
       recordingDialog(plan,start,s)
     }catch(e){
       if(!visible())return
-      apply.disabled=driver.disabled=output.disabled=buffer.disabled=false
+      rescan.disabled=apply.disabled=driver.disabled=output.disabled=buffer.disabled=false
       input.disabled=asio()
       for(const el of $$('#audioArmed,[data-arm]'))el.disabled=false
       update()
@@ -170,8 +175,20 @@ function takeIssue(take){
   if(Math.max(active.size,mix.tracks.length)+count>64||bytes>MEDIA_BUDGET)
     return 'This song has no room for the recording. Open a smaller project and choose Recover recordings.'
 }
+async function stopCapture(keep,status){
+  const start=performance.now()
+  for(;;){
+    const result=await engine.request(keep?'recordStop':'recordCancel',{poll:true})
+    if(!result.draining)return result
+    const elapsed=performance.now()-start
+    if(status&&elapsed>=250)status.textContent=keep?
+      'Waiting for disk · '+fmt(result.saved/48000)+' of '+fmt(result.frames/48000)+' saved across all inputs':
+      'Waiting for the last disk write before discarding…'
+    await new Promise(resolve=>setTimeout(resolve,elapsed<250?16:100))
+  }
+}
 async function releaseTake(takeId){
-  await (takeId?engine.request('takeRelease',{takeId}):engine.request('recordCancel')).catch(()=>{})
+  await (takeId?engine.request('takeRelease',{takeId}):stopCapture(false)).catch(()=>{})
 }
 async function keepTake(take,owner,status){
   const {armed,frames,id:takeId}=take,start=take.startFrame/48000,files=[]
@@ -199,7 +216,7 @@ async function keepTake(take,owner,status){
   loop=false;range=[0,Math.max(...next.tracks.map(end))]
   commit('record inputs',next,next.tracks.at(-files.length).id)
   zoomTo(1);seek(start)
-  if(!takeId)return engine.request('recordCancel')
+  if(!takeId)return stopCapture(false)
   status.textContent='Saving the draft…'
   try{await checkpointTake()}
   catch{throw Error('Tracks added. The draft could not be saved. Save a project file now. The recovery copy is still on disk.')}
@@ -278,7 +295,7 @@ async function recoverTakes(startup=false){
 let takeActive=false
 function recordingDialog({armed,capacity,noDraft},start,initial){
   takeActive=true
-  modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
+  modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus" role="status">'+esc(deviceStatus(initial,true))+'</p>'+
     armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞</kbd></div>').join('')+
     '<p id="takeHint">'+(noDraft?'Draft unavailable. Save a project file after recording. ':'')+
     'Recording to disk. Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
@@ -286,6 +303,7 @@ function recordingDialog({armed,capacity,noDraft},start,initial){
   dialog.classList.add('deviceDialog')
   const stop=$('#takeStop'),discard=$('#takeDiscard'),rows=$$('#dialog .listrow')
   const time=$('#takeTime'),status=$('#takeStatus')
+  const title=$('#dialogtitle'),hint=$('#takeHint'),liveInput=$('#liveInput')
   let timer,finishing=false,decide
   const close=()=>decide?decide(true):finish(true)
   const escape=e=>{e.preventDefault();close()}
@@ -299,23 +317,32 @@ function recordingDialog({armed,capacity,noDraft},start,initial){
     stop.disabled=discard.disabled=true
     const exit=dialog.querySelector('[data-act="close"]')
     if(exit)exit.disabled=true
+    title.textContent=keep?'Saving recording':'Discarding recording'
+    liveInput.classList.add('stopped')
+    status.classList.remove('backlog')
+    hint.textContent=keep?'Capture stopped. Finishing the disk writes for all inputs.':''
+    stop.textContent=keep?'Saving…':'Stopped'
     status.textContent=keep?'Saving tracks…':'Discarding take…'
     try{
-      if(!keep){await engine.request('recordCancel');dialog.close();return}
-      const {channels,frames,warning}=await engine.request('recordStop')
+      if(!keep){await stopCapture(false,status);dialog.close();return}
+      const {channels,frames,warning}=await stopCapture(true,status)
       if(channels!==armed.length||!Number.isInteger(frames)||frames<480||frames>capacity)throw Error('Unexpected recording size.')
       time.textContent=fmt(frames/48000)
       if(warning&&dialog.open){
+        title.textContent='Recording interrupted'
         status.textContent=warning
-        $('#takeHint').textContent=fmt(frames/48000)+' was saved across all inputs. Closing this window keeps the partial take.'
+        hint.textContent=fmt(frames/48000)+' was saved across all inputs. Closing this window keeps the partial take.'
         stop.textContent='Keep partial take'
         stop.disabled=discard.disabled=false
         if(exit)exit.disabled=false
+        stop.focus()
         const accept=await new Promise(resolve=>{decide=resolve})
         decide=null
         stop.disabled=discard.disabled=true
         if(exit)exit.disabled=true
-        if(!accept){await engine.request('recordCancel');dialog.close();return}
+        if(!accept){await stopCapture(false,status);dialog.close();return}
+        title.textContent='Saving recording'
+        hint.textContent=''
         reason='Partial take'
       }
       await keepTake({id:initial.takeId,armed,frames,startFrame:Math.round(start*48000)},owner,status)
@@ -336,7 +363,9 @@ function recordingDialog({armed,capacity,noDraft},start,initial){
       if(finishing)return
       if(s.interrupted||s.full)return finish(true,s.interrupted?'Device interrupted':'Take limit reached')
       time.textContent=fmt(s.frames/48000)
-      status.textContent=deviceStatus(s,true)
+      const behind=(s.frames-s.saved)/48000
+      status.classList.toggle('backlog',behind>=1)
+      status.textContent=behind>=1?'Slow disk · '+behind.toFixed(1)+' s queued. Recording stops if the 2 s buffer fills.':deviceStatus(s,true)
       rows.forEach((row,i)=>{
         const peak=s.levels[i]
         row.querySelector('i').style.width=clamp((db(peak)+60)*100/60,0,100)+'%'

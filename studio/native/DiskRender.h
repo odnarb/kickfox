@@ -16,6 +16,7 @@ public:
     void append(const float* data, int count);
     void fill(juce::AudioBuffer<float>&, const Track&, int position, int count);
 private:
+    friend struct DiskSourceTest;
     void seek(int channel, int frame);
     std::mutex io;
     void* file = nullptr;

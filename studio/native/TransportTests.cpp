@@ -269,35 +269,66 @@ void deviceTest() {
     std::cout << "Device checks passed.\n";
 }
 
-// Opt in explicitly. Capture one channel for one second, discard all samples,
-// and report only callback timing. Never write audio or monitor the input.
-void inputProbe() {
+// Opt in explicitly. Never write audio or monitor the input. For physical
+// disconnect checks, insist on the named endpoint and never follow a fallback.
+void inputProbe(juce::String requested = {}, bool disconnect = false, bool list = false) {
     juce::ScopedJuceInitialiser_GUI juce;
     std::unique_ptr<juce::AudioIODeviceType> type(
         juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(juce::WASAPIDeviceMode::shared));
     require(type != nullptr, "WASAPI is unavailable.");
     type->scanForDevices();
-    const auto name = type->getDeviceNames(true)[type->getDefaultDeviceIndex(true)];
-    require(name.isNotEmpty(), "No default input available.");
+    const auto names = type->getDeviceNames(true);
+    if (list) {
+        for (auto& n : names) std::cout << n << '\n';
+        return;
+    }
+    const auto name = requested.isNotEmpty() ? requested : names[type->getDefaultDeviceIndex(true)];
+    require(name.isNotEmpty() && names.contains(name), "Requested input is not available.");
     Transport t;
     Output output(t, discardChannel);
     juce::var result(new juce::DynamicObject);
     auto settings = juce::JSON::parse(R"({"op":"configureAudio","buffer":0,"asio":false})");
     settings.getDynamicObject()->setProperty("input", name);
     output.command(settings, *result.getDynamicObject(), false);
-    output.command(juce::JSON::parse(R"({"op":"recordStart","armed":[1],"capacity":48000})"),
-                   *result.getDynamicObject(), false);
+    auto begin = juce::JSON::parse(R"({"op":"recordStart","armed":[1]})");
+    begin.getDynamicObject()->setProperty("capacity", (disconnect ? 45 : 1) * rate);
+    output.command(begin, *result.getDynamicObject(), false);
     auto status = juce::JSON::parse(R"({"op":"recordStatus"})");
     const auto start = GetTickCount64();
-    while (GetTickCount64() - start < 3000) {
+    bool ready = false;
+    while (GetTickCount64() - start < (disconnect ? 46000 : 3000)) {
         MSG msg;
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
+        output.tick();
         output.command(status, *result.getDynamicObject(), false);
+        if (disconnect && !ready && int(result["frames"]) >= rate / 4) {
+            std::cout << "Receiving callbacks. Disconnect the named input now." << std::endl;
+            ready = true;
+        }
+        if (disconnect && bool(result["interrupted"])) {
+            require(ready, "Device stopped before the disconnect check.");
+            output.command(juce::JSON::parse(R"({"op":"recordStop"})"), *result.getDynamicObject(), false);
+            require(result["warning"].toString().containsIgnoreCase("device") &&
+                    int(result["channels"]) == 1 && int(result["frames"]) >= rate / 4,
+                    "Missing device warning or invalid recording length.");
+            std::cout << "Detected interruption. Discarded " << int(result["frames"]) << " frames. "
+                      << result["warning"].toString() << std::endl;
+            output.close();
+            for (int i = 0; i < 20; ++i) {
+                type.reset(juce::AudioIODeviceType::createAudioIODeviceType_WASAPI(juce::WASAPIDeviceMode::shared));
+                require(type != nullptr, "WASAPI is unavailable.");
+                type->scanForDevices();
+                if (!type->getDeviceNames(true).contains(name)) return;
+                Sleep(100);
+            }
+            throw std::runtime_error("Could not confirm removal of the named input.");
+        }
         require(!(bool)result["interrupted"], "Input interrupted.");
         if ((bool)result["full"]) {
+            require(!disconnect, "Reached 45 seconds without a disconnect.");
             output.command(juce::JSON::parse(R"({"op":"recordStop"})"), *result.getDynamicObject(), false);
             const int frames = (int)result["frames"];
             output.close();
@@ -382,6 +413,12 @@ int main(int argc, char** argv) {
 #endif
         }
 #ifdef KICKFOX_DEVICE_TESTS
+        else if (argc == 2 && std::string(argv[1]) == "--list-inputs") inputProbe({}, false, true);
+        else if (argc == 3 && (std::string(argv[1]) == "--test-input" || std::string(argv[1]) == "--test-disconnect")) {
+            const auto name = juce::String::fromUTF8(argv[2]);
+            require(name.isNotEmpty(), "Choose an input by name.");
+            inputProbe(name, std::string(argv[1]) == "--test-disconnect");
+        }
         else if (argc == 2 && std::string(argv[1]) == "--silent-output") silentProbe(false);
         else if (argc == 2 && std::string(argv[1]) == "--silent-asio") silentProbe(true);
         else if (argc == 2 && std::string(argv[1]) == "--test-default-input") inputProbe();

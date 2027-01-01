@@ -134,7 +134,7 @@ test('A cancelled portable save leaves the draft dirty and the next save can fin
     bytes[bytes.length-1]=177
     media.set('fox',{...original,raw:bytes.buffer})
     let output
-    download=blob=>{output=blob}
+    download=blob=>{output=blob;return 'blob:retry'}
     dirty=true
     const job=saveFile()
     if(!dialog.open || !$('#savingProject') || window.kickfoxCloseState()!==2)throw Error('No save progress')
@@ -142,9 +142,66 @@ test('A cancelled portable save leaves the draft dirty and the next save can fin
     await job
     if(output || !dirty || savingProject)throw Error('Cancelled save was published')
     await saveFile()
-    if(!output || dirty || dialog.open || savingProject)throw Error('Could not retry save')
+    if(!output || !dirty || dialog.open || savingProject)throw Error('Could not retry save')
+    window.downloadResult('blob:retry',true)
+    if(dirty)throw Error('Completed save still marked dirty')
     const file=(await readProject(output)).files[0]
     if(!sameBytes(await readAudio(file.bytes,null,MEDIA_BUDGET),bytes.buffer))throw Error('Saved audio changed')
+  })
+})
+
+test('Slow project downloads, failed writes and disconnected reads protect current edits', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  await page.evaluate(async () => {
+    const owner=project,original=media.get('fox')
+    dirty=true
+    let attempt=0,portable
+    download=blob=>{portable=blob;return 'blob:save-'+(++attempt)}
+    await saveFile()
+    window.downloadResult('blob:unrelated',true)
+    if(!dirty||!window.kickfoxCloseState())throw Error('Unconfirmed save cleared the warning')
+    window.downloadResult('blob:save-1',false)
+    if(!dirty||!$('#toast').textContent.includes('interrupted'))throw Error('Silent failed save')
+    await saveFile()
+    saveGen++ // Edit while the file is still being written.
+    window.downloadResult('blob:save-2',true)
+    if(!dirty)throw Error('Slow save cleared newer edits')
+    await saveFile()
+    await saveFile()
+    window.downloadResult('blob:save-3',true)
+    if(!dirty)throw Error('Old save completed the wrong request')
+    window.downloadResult('blob:save-4',true)
+    if(dirty)throw Error('Successful retry was ignored')
+
+    // Hold a real Blob slice until the user cancels or the device goes away.
+    for(const cancel of [true,false]){
+      const blocked=Promise.withResolvers(),gate=Promise.withResolvers()
+      const file=new File([portable],'external.kickfox')
+      const slice=file.slice.bind(file)
+      file.slice=(...args)=>{
+        const part=slice(...args)
+        const read=part.arrayBuffer.bind(part)
+        part.arrayBuffer=async()=>{
+          blocked.resolve()
+          await gate.promise
+          return read()
+        }
+        return part
+      }
+      const opening=$('#openFile').onchange({target:{files:[file]}})
+      await blocked.promise
+      if(!$('#opening')||project!==owner)throw Error('Missing progress during stalled read')
+      if(cancel){dialog.close();gate.resolve()}
+      else gate.reject(new DOMException('Drive disconnected','NotReadableError'))
+      await opening
+      if(project!==owner||media.get('fox')!==original||saveTimer!=null)throw Error('Stalled open replaced the song')
+      if(cancel?dialog.open:!dialog.textContent.includes('Check the drive'))throw Error('Incorrect read failure notice')
+      dialog.close()
+    }
+    await $('#openFile').onchange({target:{files:[portable]}})
+    if(project===owner||dialog.open||media.get('fox').raw!==original.raw)throw Error('Could not reopen after reconnect')
   })
 })
 

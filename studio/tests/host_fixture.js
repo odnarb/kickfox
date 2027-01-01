@@ -3,6 +3,7 @@
 (() => {
   const listeners = {}
   const emit = data => listeners.message({data})
+  window.downloadResult=(url,complete)=>emit({op:'download',url,complete})
   let revision, frame=0, mark=0, loop, running=false
   const now = () => performance.now()
   function meter(){
@@ -46,7 +47,7 @@
     }
     switch(m.op){
       case 'audioSettings':
-        Object.assign(reply,{asio:!!m.asio,inputs:['Test'],outputs:[],buffer:0,input:'Test'})
+        Object.assign(reply,{asio:!!m.asio,inputs:window.inputMissing?[]:['Test'],outputs:[],buffer:0,input:'Test'})
         break
       case 'configureAudio':break
       case 'recordCancel':
@@ -57,15 +58,19 @@
       case 'takeList':reply.takes=[];break
       case 'recordStart':
         window.lastCapture=m;window.releasedCapture=false;window.captureDisposition=''
+        window.capturedFrames=window.slowWriter?76800:4800
         if(window.kickfoxRecovery)reply.takeId=window.captureId=crypto.randomUUID().replaceAll('-','')
         break
-      case 'recordStatus':Object.assign(reply,{frames:4800,levels:[.25,.5],interrupted:!!window.inputWarning});break
+      case 'recordStatus':
+        Object.assign(reply,{frames:window.capturedFrames,saved:4800,levels:[.25,.5],interrupted:!!window.inputWarning})
+        break
       case 'recordStop':
-        Object.assign(reply,{frames:4800,channels:window.lastCapture.armed.length,warning:window.inputWarning})
+        if(window.slowWriter&&m.poll){Object.assign(reply,{draining:true,saved:4800,frames:window.capturedFrames});break}
+        Object.assign(reply,{frames:window.capturedFrames,channels:window.lastCapture.armed.length,warning:window.inputWarning})
         break
       case 'recordRead':{
         if(m.takeId!==window.captureId)throw Error('Wrong take')
-        if(window.releasedCapture||m.frames>48000||m.offset+m.frames>4800)throw Error('Invalid recording block')
+        if(window.releasedCapture||m.frames>48000||m.offset+m.frames>window.capturedFrames)throw Error('Invalid recording block')
         const data=new Float32Array(m.frames).fill(m.channel?-.5:.25)
         Object.assign(reply,{frames:m.frames,channels:1})
         listeners.sharedbufferreceived({getBuffer:()=>data.buffer,additionalData:reply})

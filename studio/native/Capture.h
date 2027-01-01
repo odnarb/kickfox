@@ -29,6 +29,9 @@ public:
     bool failed() const { return overflow.load() || writeFailed.load(); }
     juce::String warning() const;
     juce::Array<juce::var> levels();
+    // After the device is stopped, allow the editor to poll for a slow
+    // writer to exit without blocking the window thread on disk I/O.
+    bool requestStop(bool discard = false) noexcept;
     int finish();
     void read(int channel, int offset, float* target, int count);
 private:
@@ -38,6 +41,7 @@ private:
     std::vector<std::unique_ptr<Channel>> files;
     std::atomic<int> written {0}, stored {0};
     std::atomic<bool> overflow {false}, writeFailed {false}, stopping {false}, cancelled {false};
+    std::atomic<bool> done {false};
     std::array<std::atomic<float>, maxInputs> peaks;
     std::thread writer;
 };

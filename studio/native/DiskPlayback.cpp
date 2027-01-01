@@ -26,6 +26,7 @@ struct DiskPlayback::Window final : PlaybackPages {
     std::atomic<int> wanted;
     std::atomic<int> outgoing {-2};
     std::atomic<bool> failed {false};
+    std::atomic<bool> retired {false};
 
     Window(const Session& s, std::vector<std::shared_ptr<DiskSource>> sources, int frame)
         : files(std::move(sources)), clips(s.mix.tracks),
@@ -60,7 +61,7 @@ struct DiskPlayback::Window final : PlaybackPages {
 
     // Reader thread only. Never replace a page while a callback borrows it.
     void fetch(int page, int first) {
-        if (page * block >= stop) return;
+        if (retired.load() || page * block >= stop) return;
         const int old = outgoing.load();
         Slot* free = nullptr;
         int before = emptyPage;
@@ -76,8 +77,17 @@ struct DiskPlayback::Window final : PlaybackPages {
         }
         if (!free || wanted.load() != first ||
             !free->page.compare_exchange_strong(before, writing)) return;
-        for (size_t i = 0; i < files.size(); ++i)
+        for (size_t i = 0; i < files.size(); ++i) {
+            // A slow read can outlive a seek, project switch or shutdown.
+            // Finish the in-flight read, then skip the rest of the stale work.
+            const int now = wanted.load();
+            const bool wrap = loop >= 0 && (page == loop || page == loop+1);
+            if (retired.load() || (!wrap && (page < now || page >= now+ahead))) {
+                free->page.store(emptyPage);
+                return;
+            }
             files[i]->fill(free->lanes[i], clips[i], page * block, block);
+        }
         free->page.store(page);
     }
 
@@ -117,7 +127,11 @@ struct DiskPlayback::Window final : PlaybackPages {
 
 DiskPlayback::DiskPlayback() : worker([this] { run(); }) {}
 DiskPlayback::~DiskPlayback() {
-    { std::lock_guard<std::mutex> lock(mutex); quit = true; }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        quit = true;
+        if (current) current->retired.store(true);
+    }
     wake.notify_one();
     worker.join();
 }
@@ -139,6 +153,7 @@ void DiskPlayback::run() {
 
 void DiskPlayback::clear() {
     std::lock_guard<std::mutex> lock(mutex);
+    if (current) current->retired.store(true);
     current.reset();
 }
 
@@ -152,9 +167,11 @@ Session DiskPlayback::prepare(const juce::var& request, const DiskSources& sourc
     }, false);
     std::lock_guard<std::mutex> lock(mutex);
     // Faders, EQ, fades and A/B edits with unchanged placement reuse pages.
-    if (!current || !current->matches(s, files))
-        current = std::make_shared<Window>(s, std::move(files), frame);
-    else if (frame >= 0) current->request(frame / block);
+    if (!current || !current->matches(s, files)) {
+        auto replacement = std::make_shared<Window>(s, std::move(files), frame);
+        if (current) current->retired.store(true);
+        current = std::move(replacement);
+    } else if (frame >= 0) current->request(frame / block);
     for (size_t i = 0; i < s.mix.tracks.size(); ++i) s.mix.tracks[i].audio = current->scratch[i];
     s.pages = current;
     wake.notify_one();

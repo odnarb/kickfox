@@ -18,7 +18,7 @@ The [Windows editor](../studio/README.md) is at 0.5. The [Android and web player
 
 Windows disk playback, recording, incremental drafts, take recovery, WAV and FLAC export, independent 48 kHz meter checks and the [new mixer controls](../studio/README.md#mixer-processing) are in the preview. The five-minute original and four stems passed edit, portable save, forced exit, recovery, playback and render with all three processors active.
 
-1. **Hardware and storage.** Exercise sustained multichannel capture on a physical interface. Disconnect and reconnect during recording, then check the recovered audio and channel order. Repeat playback and capture on slow storage and check for gaps and clear warnings.
+1. **Hardware and storage.** The mono WASAPI unplug and reconnect check passed. Run [sustained capture on one physical multichannel interface](../studio/README.md#source-and-checks), then disconnect and check the recovered audio and channel order. Verify ASIO operation and repeat playback, recording and project transfers on a physically slow drive.
 2. **Release candidate.** Audition real sessions at matched volume on speakers and headphones. Verify older projects on the packaged Windows build, check a clean install and confirm the release version before publishing 0.6.
 
 The local phone review experiment can run alongside this work. Live plug-in chains, buses and overdubbing remain in 0.7.
@@ -73,7 +73,11 @@ The next pass reads standard 48 kHz 16/24-bit mono and stereo WAVs directly from
 | Import, save and reopen | 2,002.4 MiB / 11.1 s | 644.6 MiB / 14.0 s | 67.8% |
 | Recover draft after forced exit and export | 1,311.5 MiB / 8.4 s | 772.0 MiB / 9.9 s | 41.1% |
 
-Live playback and analysis share the exporter's immutable disk cache. A separate run with `--playback` passed loop wrap, backward seek and concurrent analysis before export. Native comparisons covered edits, seek fades and slow reads. The Windows output check played one second of silence. Eight synthetic inputs preserved their alignment, and simulated writer stalls and failures preserved the complete prefix of the take.
+Live playback and analysis share the exporter's immutable disk cache. A separate run with `--playback` passed loop wrap, backward seek and concurrent analysis before export. The Windows output check played one second of silence.
+
+**Storage stalls.** The [playback test](../studio/native/DiskTests.cpp) drained the read buffer ten times and checked 1,000 silent callbacks with no timeline advance. Playback resumed at the expected sample with its short fade. Truncating a temporary file stopped playback. The [recording test](../studio/native/RecordingTests.cpp) held one writer through 30 two-second queue fills. All 23,040,000 synthetic samples across eight inputs matched. Overflow, a channel-six write failure and a device error with a full buffer preserved only the audio shared by all inputs. Both tests passed five consecutive runs. The tests control the stalls on real temporary files, so they do not measure drive throughput.
+
+**Device removal.** The Windows WASAPI probe detected a physical FIFINE USB microphone unplug during capture, reported the interruption and confirmed the named endpoint disappeared. After reconnection the same input delivered 48,000 frames at 48 kHz. The probe discarded all input without monitoring. A simulated interface separately verified channel order and recovery after input loss.
 
 The [recording recovery test](../studio/tests/take_recovery.py) terminates a synthetic two-input capture and reopens Studio. Both inputs return at their original position after confirmation. Tests cover failed draft writes, duplicate prevention, grouped undo and confirmed discard. Only audio written across all inputs is recoverable. This test covers process exit. Power loss remains unverified.
 
@@ -102,7 +106,7 @@ Three fresh paired runs used the same five-minute fixture and disposable offline
 
 The [relaunch test](../studio/tests/draft_recovery.js) interrupts a replacement during its first file and again after the last write but before publication. Both launches must recover the previous project and recording identity. It also checks failed migration from a chunked draft, metadata edits during a save, changed bytes under the same source ID, orphan cleanup and damaged audio. The normal helper-enabled EXE separately wrote the first draft in 0.59 s and recovered all five sources after forced exit. These tests exercise application crashes. Hardware power loss remains untested.
 
-**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Check slow-drive behavior during portable project saves and opens. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
+**Portable transfers.** A project stays marked unsaved until WebView2 confirms the matching download and the song still has the same edits. Tests cover a real WebView2 download, delayed and out-of-order completion, failed saves and a disconnected read. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
 
 **FLAC export.** Studio uses the existing JUCE dependency at level 5 with UTF-8 title and artist tags. It decodes each complete file on the Windows worker and checks its format, frame count and per-channel checksums before download. [Desktop regression tests](../studio/tests/flac_export.py) compare the downloaded files with FFmpeg and FFprobe. Both 576,013 and 5,664,000 stereo frames matched the 24-bit WAV masters exactly.
 

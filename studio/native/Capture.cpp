@@ -54,7 +54,7 @@ Capture::Capture(int inputs, int capacity, OpenChannel open) : limit(capacity) {
     queue.clear(); // Commit pages before entering the real-time callback.
     for (auto& p : peaks) p.store(0);
     for (int i = 0; i < inputs; ++i) files.push_back(open());
-    writer = std::thread([this] { drain(); });
+    writer = std::thread([this] { drain(); done = true; });
 }
 
 Capture::~Capture() {
@@ -125,8 +125,14 @@ juce::Array<juce::var> Capture::levels() {
     return result;
 }
 
-int Capture::finish() {
+bool Capture::requestStop(bool discard) noexcept {
+    if (discard) cancelled = true;
     stopping = true;
+    return done.load();
+}
+
+int Capture::finish() {
+    requestStop();
     if (writer.joinable()) writer.join();
     if (saved() < rate / 100 && failed()) throw std::runtime_error(warning().toStdString());
     require(saved() >= rate / 100, "No usable input received. Check the input and recording permission.");

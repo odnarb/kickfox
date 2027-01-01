@@ -323,8 +323,11 @@ $('#openFile').onchange=async e=>{
     saveSoon();tip('Project reopened.')
   }catch(e){
     if(!progress)error(e)
-    else if(dialog.open&&progress.isConnected)
-      modal('Could not open project','<p role="alert">'+esc(e.message)+'</p>'+btn('open','folder-open','Choose another file','line'))
+    else if(dialog.open&&progress.isConnected){
+      const message=['NotReadableError','NotFoundError'].includes(e.name)?
+        'Studio lost access to the project file. Check the drive and try again. Your current song is intact.':e.message
+      modal('Could not open project','<p role="alert">'+esc(message)+'</p>'+btn('open','folder-open','Choose another file','line'))
+    }
   }
 }
 let dragLevels=0

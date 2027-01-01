@@ -24,7 +24,12 @@
       window.confirm=()=>true
       await replaceSession(demo)
       check(!draftProtected&&!(await draft('get'))&&!(await list()).length,'Confirmed delete failed')
-      window.chrome.webview.postMessage({test:'ok'})
+      dirty=true
+      await saveFile()
+      check(dirty&&pendingProjectDownload,'Marked a portable project saved before WebView2 finished')
+      for(let i=0;i<250&&dirty;i++)await new Promise(r=>setTimeout(r,40))
+      check(!dirty&&!pendingProjectDownload,'Missing portable project download confirmation')
+      window.chrome.webview.postMessage({test:'ok',download:true})
       return
     }
     if(phase==='partial'){

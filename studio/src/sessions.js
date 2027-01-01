@@ -240,6 +240,7 @@ function saveSoon(){
 function cleanName(s){return String(s||'Untitled').trim().replace(/[\\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\s+[-–—]\s+/g,' – ').replace(/[ .]+$/g,'').slice(0,100)||'Untitled'}
 function download(blob,name){
   const obj=URL.createObjectURL(blob),a=document.createElement('a');a.href=obj;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(obj),90000)
+  return obj
 }
 function projectBlob({files,...header}=serial(false),progress=()=>{}){
   // Emit schema 1 as WebView2 consumes it. Stacking hundreds of separate
@@ -270,7 +271,19 @@ function projectBlob({files,...header}=serial(false),progress=()=>{}){
     }
   }),{headers:{'Content-Type':'application/octet-stream'}}).blob()
 }
-let savingProject=false
+let savingProject=false,pendingProjectDownload
+engine.onDownload=({url,complete})=>{
+  const pending=pendingProjectDownload
+  if(!pending||pending.url!==url)return
+  pendingProjectDownload=null
+  if(pending.owner!==project)return
+  if(!complete){
+    error(Error('Project download interrupted. Check the destination and free space, then save again.'))
+    return
+  }
+  if(pending.gen===saveGen)dirty=false
+  tip(pending.gen===saveGen?'Project saved with audio and versions.':'Project saved. Newer edits still need saving.')
+}
 async function saveFile(){
   if(savingProject)return
   const owner=project,gen=saveGen,snapshot=serial(false),name=cleanName(project.name)+'.kickfox'
@@ -288,9 +301,9 @@ async function saveFile(){
       if(bar)bar.value=bytes/size
     })
     if(cancelled())return
-    download(blob,name)
+    const url=download(blob,name)
+    if(url)pendingProjectDownload={url,owner,gen}
     if(bar)dialog.close()
-    if(owner===project&&gen===saveGen)dirty=false
     tip('Project download requested · includes all referenced audio and versions.')
   }catch(e){
     if(!cancelled()){
@@ -308,6 +321,7 @@ async function readProject(file,checkOpen){
   for(let pos=0;pos<file.size;pos+=step){
     checkOpen?.()
     const chunk=new Uint8Array(await file.slice(pos,pos+step).arrayBuffer())
+    checkOpen?.()
     let offset=0
     for(let i=chunk.indexOf(34);i>=0;i=chunk.indexOf(34,i+1)){
       const end=pos+i,begin=quote+1
@@ -345,6 +359,7 @@ async function readAudio(blob,previous,budget,checkOpen){
   for(let pos=0;pos<blob.size;pos+=step){
     checkOpen?.()
     const text=await blob.slice(pos,pos+step).text()
+    checkOpen?.()
     // Base64 decoders accept raw newlines, but JSON strings cannot.
     if(/[\x00-\x1f]/.test(text))throw Error('Invalid project audio.')
     if(scratch.setFromBase64){

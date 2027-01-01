@@ -14,7 +14,11 @@ The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. 
 
 Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. A background writer saves each input in the Windows account’s local Studio folder. The recording limit depends on the remaining timeline and the project's 320 MiB media budget. Leave room for the 32-bit recovery audio in addition to the 24-bit project files.
 
-If the device disconnects, the writer falls behind or the disk fills up, Studio stops recording. When usable audio remains, choose **Keep partial take** to preserve the complete frames shared by all inputs or **Discard** to remove them.
+**Slow disk** appears when a second of audio is waiting to be written. The buffer holds two seconds per input. If the next block will not fit, a write fails or the device disconnects, Studio stops capture. Leave Studio open while **Saving recording** shows the time written across all inputs. If the take was interrupted, **Keep partial take** preserves the complete frames shared by every input. **Discard** removes them.
+
+After a disconnect, reconnect the device, open **Record inputs** and choose **Refresh**. Check the input, stereo output and channel numbers before starting another take. Studio never resumes recording automatically.
+
+When saving a portable project, wait for **Project saved**. A canceled or failed download leaves unsaved edits marked for saving. If you edit the song during the download, save again to include the newer edits.
 
 ### Recover an unfinished recording
 

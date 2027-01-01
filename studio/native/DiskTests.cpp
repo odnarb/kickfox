@@ -3,6 +3,20 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <windows.h>
+
+namespace kf {
+struct DiskSourceTest {
+    static std::unique_lock<std::mutex> stall(DiskSource& source) {
+        return std::unique_lock<std::mutex>(source.io);
+    }
+    static void truncate(DiskSource& source) {
+        auto lock = stall(source);
+        source.seek(0, 0);
+        require(SetEndOfFile(source.file), "Could not truncate the disposable test source");
+    }
+};
+}
 
 namespace {
 using namespace kf;
@@ -11,15 +25,6 @@ template<class F> void reject(F action) {
     catch (const std::runtime_error&) { return; }
     throw std::runtime_error("Accepted an invalid export operation");
 }
-
-// Simulate a stalled reader without putting sleeps or disk I/O in pull().
-struct Gate final : PlaybackPages {
-    std::shared_ptr<PlaybackPages> pages;
-    int state = 0;
-    int prepare(int frame, int count, bool prioritize) noexcept override {
-        return state > 0 ? pages->prepare(frame, count, prioritize) : state;
-    }
-};
 
 void ready(const Session& s, int frame, bool moveCursor = true) {
     for (int tries = 0; tries < 500; ++tries) {
@@ -83,24 +88,87 @@ void compareLive(juce::var request, const DiskSources& files, const Sources& sou
     live.pause(5);
     baseline.pause(5);
     compareBlock(512);
+}
 
-    auto gate = std::make_shared<Gate>();
-    gate->pages = s.pages;
-    s.pages = gate;
-    live.submit(s,6,1001);
-    float l[512], r[512];
-    Meter m;
-    for (int i = 0; i < 100; ++i) {
-        live.pull(l,r,512);
-        require(live.poll(m) && m.playing && m.buffering && m.frame == 1001 && !m.failed &&
-                m.left == 0 && m.right == 0, "Slow reader advanced the transport or leaked stale audio");
+// Hold one source's real I/O lock while the callback drains all eight
+// prefetched pages. No timing assumptions about reader or callback speed.
+void slowPlayback(juce::var request, const DiskSources& files, const Sources& sources) {
+    constexpr int block = DiskSource::block, count = 511, ramp = 192;
+    request.getDynamicObject()->removeProperty("loop");
+    DiskPlayback cache;
+    auto s = cache.prepare(request, files, 0);
+    Transport live, baseline;
+    live.submit(s,1,0);
+    baseline.submit(parseSession(request,sources,false),1,0);
+    float l[count], r[count], x[count], y[count];
+    Meter m, ref;
+    int cursor = 0;
+    auto silent = [&](int start) {
+        for (int i = start; i < count; ++i)
+            require(l[i] == 0 && r[i] == 0, "Leaked stale samples during a read stall");
+    };
+    auto& stereo = *files.at("b");
+    for (int page = 0; page < 80; page += 8) {
+        ready(s,(page+7)*block,false);
+        auto stall = DiskSourceTest::stall(stereo);
+        bool resuming = page > 0;
+        do {
+            live.pull(l,r,count);
+            require(live.poll(m) && m.playing && !m.failed, "Lost playback during a read stall");
+            const int n = m.frame - cursor;
+            require(n > 0 && n <= count && m.buffering == (n < count), "Unexpected buffering position");
+            baseline.pull(x,y,n);
+            require(baseline.poll(ref) && ref.frame == m.frame, "Read stall shifted the timeline");
+            // The transport ramps the first 192 samples back up after starvation.
+            for (int i = 0; resuming && i < std::min(n,ramp); ++i) {
+                const float old = float(ramp-i) / ramp;
+                x[i] += old * (0.f - x[i]);
+                y[i] += old * (0.f - y[i]);
+            }
+            require(std::equal(l,l+n,x) && std::equal(r,r+n,y), "Read stall changed the resumed mix");
+            silent(n);
+            resuming = false;
+            cursor = m.frame;
+        } while (!m.buffering);
+        require(cursor == (page+8)*block - 255, "Lost limiter lookahead across a page boundary");
+        for (int i = 0; i < 100; ++i) {
+            live.pull(l,r,count);
+            require(live.poll(m) && m.playing && m.buffering && m.frame == cursor && !m.failed &&
+                    m.left == 0 && m.right == 0, "Slow reader advanced the transport");
+            silent(0);
+        }
     }
-    gate->state = 1;
-    live.pull(l,r,512);
-    require(live.poll(m) && m.frame == 1513 && !m.buffering && m.left > 0, "Reader failed to resume");
-    gate->state = -1;
-    live.pull(l,r,512);
-    require(live.poll(m) && m.failed && !m.playing && m.frame == 1513, "Read error was not surfaced");
+    cache.clear();
+    int resident = 0;
+    for (int i = 0; i < 88; ++i)
+        if (s.pages->prepare(i*block,1,false) == 1) ++resident;
+    require(resident <= 12, "Read stalls grew the playback window");
+
+    // Page zero can finish while page one waits for the stereo clip.
+    auto delayed = request.clone();
+    delayed["mix"]["tracks"][1].getDynamicObject()->setProperty("start",double(block)/rate);
+    auto stall = DiskSourceTest::stall(stereo);
+    auto old = cache.prepare(delayed,files,0);
+    ready(old,0);
+    cache.clear();
+    auto next = cache.prepare(request,files,1001);
+    stall.unlock();
+    ready(next,1001);
+    require(old.pages->prepare(2*block,1,false) == 0, "Reader kept fetching a retired project");
+    cache.clear();
+
+    // Force a real short ReadFile on this fixture's delete-on-close source.
+    DiskSourceTest::truncate(stereo);
+    live.reset();
+    live.submit(cache.prepare(request,files,1001),2,1001);
+    for (int tries = 0; tries < 500; ++tries) {
+        live.pull(l,r,count);
+        require(live.poll(m) && m.frame == 1001, "Short read advanced playback");
+        silent(0);
+        if (m.failed && !m.playing && !m.buffering) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    throw std::runtime_error("Short read did not stop playback");
 }
 
 void compare(bool modern) {
@@ -180,6 +248,7 @@ void compare(bool modern) {
     }
     require(!disk.remaining() && a == l && b == r, "Paged render differs from full render");
     reject([&] { disk.read(a.data(), b.data(), 1, cancel); });
+    if (modern) slowPlayback(request,files,sources);
 }
 }
 

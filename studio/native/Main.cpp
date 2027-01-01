@@ -142,6 +142,30 @@ private:
     int closeState=-1;
     std::vector<ComPtr<ICoreWebView2DownloadOperation>> saving;
 
+    // A click only starts the download. A slow drive can still fail or the
+    // user can cancel it. Match completion by the unique blob URL, never by
+    // a file name that might be shared by simultaneous saves.
+    void pollDownloads() {
+        for (auto it = saving.begin(); it != saving.end();) {
+            COREWEBVIEW2_DOWNLOAD_STATE state {};
+            const bool known = SUCCEEDED((*it)->get_State(&state));
+            if (known && state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS) {
+                ++it;
+                continue;
+            }
+            LPWSTR uri = nullptr;
+            if (SUCCEEDED((*it)->get_Uri(&uri))) {
+                juce::var message(new juce::DynamicObject);
+                auto& result = *message.getDynamicObject();
+                result.setProperty("op", "download");
+                result.setProperty("url", takeString(uri));
+                result.setProperty("complete", known && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+                web->PostWebMessageAsJson(juce::JSON::toString(message, true).toWideCharPointer());
+            }
+            it = saving.erase(it);
+        }
+    }
+
     HRESULT fail(String reason, HRESULT status = S_OK) {
         if (FAILED(status)) reason += " (" + String::toHexString((int)status) + ")";
         if (smoke) File::getCurrentWorkingDirectory().getChildFile("native-test.txt").replaceWithText(reason);
@@ -216,6 +240,7 @@ private:
                 if (w == 2) return self->fail(!self->awaitingDownload ? "Native editor self-test timed out."
                     : self->testDownload ? "Export download did not finish." : "Export did not start a download.");
                 self->engine.tick();
+                self->pollDownloads();
                 if (self->awaitingDownload && self->testDownload) self->checkDownload();
                 return 0;
             case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {780, 600}; return 0;
@@ -288,10 +313,6 @@ private:
             ComPtr<ICoreWebView2_4> downloads;
             if (SUCCEEDED(web.As(&downloads))) downloads->add_DownloadStarting(
                 Callback<ICoreWebView2DownloadStartingEventHandler>([this](auto*,ICoreWebView2DownloadStartingEventArgs* e)->HRESULT {
-                    saving.erase(std::remove_if(saving.begin(),saving.end(),[](const auto& op){
-                        COREWEBVIEW2_DOWNLOAD_STATE state {};
-                        return FAILED(op->get_State(&state)) || state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
-                    }),saving.end());
                     ComPtr<ICoreWebView2DownloadOperation> op;
                     if (SUCCEEDED(e->get_DownloadOperation(&op))) saving.push_back(op);
                     return S_OK;
@@ -311,6 +332,7 @@ private:
                         args->put_Cancel(TRUE);
                         return fail("Cannot redirect the test export.");
                     }
+                    saving.push_back(testDownload);
                     return S_OK;
                 });
             require(SUCCEEDED(downloads->add_DownloadStarting(handler.Get(), &token)), "Cannot attach test export.");

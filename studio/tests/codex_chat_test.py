@@ -67,7 +67,7 @@ def worker(mode):
             ids["threadId"] = "elsewhere"
         if mode == "stale":
             ids["turnId"] = "previous"
-        if mode in ("mix", "changed", "alternatives", "packaged") or (mode.startswith("budget") and n == 1):
+        if mode in ("mix", "changed", "alternatives", "packaged", "cancel_pending") or (mode.startswith("budget") and n == 1):
             def tool(name, ok=True, **args):
                 send(id=25, method="item/tool/call",
                      params=dict(ids, callId=name, tool=name, arguments=args))
@@ -77,6 +77,11 @@ def worker(mode):
                 assert ("error" in payload) != ok
                 return payload
 
+            if mode == "cancel_pending":
+                # The bridge can reject the pending request before it stops
+                # this subprocess. Cancellation must never return a session.
+                tool("get_session", ok=False)
+                return
             revision = "version-1"
             offer = dict(revision=revision, requestId="offer-1", edits=[{"track": "master", "gain": -2}])
             if mode == "packaged":
@@ -352,7 +357,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(seen[-2:], ["measure_preview", "propose_mix"])
 
     def test_cancel_pending_bridge_tool_rejects_late_reply(self):
-        pair, request = self.pairing("mix")
+        pair, request = self.pairing("cancel_pending")
         pair.browser(request)
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

@@ -52,6 +52,9 @@ dialog.deviceDialog{width:min(620px,94vw)}
 #devicePlan #takeLimit{font-size:14px;font-weight:600;color:var(--aqua);margin:9px 0 3px}
 #devicePlan:has(#deviceApply:disabled) #takeLimit{color:#ffb597}
 #audioStatus,#takeStatus{font-size:13px;margin-top:0}
+#audioStatus{margin-bottom:0}
+#refreshAudio{gap:6px;color:var(--secondary)}
+#takeStatus.backlog{color:#ffb597}
 #devicePlan .actions{padding-top:14px;border-top:1px solid var(--outline);margin:0}
 .takeStamp{display:flex;align-items:center;gap:9px;color:var(--aqua);font-weight:600}
 .takeSummary{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:14px;margin:18px 0;padding:14px 0;border-block:1px solid var(--outline)}
@@ -61,6 +64,9 @@ dialog.deviceDialog{width:min(620px,94vw)}
 #takeRecovery #eraseTake{margin-right:auto;color:#ffb597}
 #takeTime{font:600 26px var(--mono);color:var(--fire)}
 #takeTime:before{content:'';display:inline-block;width:11px;height:11px;margin-right:10px;background:#ff795f;border-radius:50%;vertical-align:middle}
+#liveInput.stopped #takeTime{color:var(--ink)}
+#liveInput.stopped #takeTime:before{display:none}
+#liveInput.stopped .listrow,#liveInput.stopped .armHead small{display:none}
 #liveInput .listrow{padding-block:10px}
 #liveInput .meter{height:9px;margin:0 14px;container-type:inline-size}
 #liveInput .meter i{background-size:100cqw 100%;width:0}
