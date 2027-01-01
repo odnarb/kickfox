@@ -85,6 +85,7 @@ void Output::stopDevice() {
 void Output::close() {
     stopDevice();
     capture.reset();
+    takes.release();
     interrupted = false;
 }
 
@@ -135,23 +136,39 @@ void Output::command(const var& request, DynamicObject& result, bool test) {
         result.setProperty("buffer", buffer);
         status(result);
     } else if (op == "recordStart") {
-        require(!test && !capture && input.isNotEmpty(), "Select a recording input first.");
+        require(!test && !capture && takes.activeId().isEmpty() && input.isNotEmpty(), "Select a recording input first.");
         const auto* armed = request["armed"].getArray();
         require(armed && armed->size() >= 1 && armed->size() <= Capture::maxInputs, "Arm 1 to 8 inputs.");
         BigInteger inputs;
+        std::vector<int> numbers;
         for (auto& item : *armed) {
             int ch = integer(item, 1, 64) - 1;
             require(ch > inputs.getHighestBit(), "Input channels must be in order and unique.");
             inputs.setBit(ch);
+            numbers.push_back(ch + 1);
         }
         const int capacity = integer(request["capacity"], rate / 100,
                                      std::min(maxFrames, Capture::maxSamples / armed->size()));
         close();
         try {
-            capture = std::make_unique<Capture>(armed->size(), capacity, openChannel);
+            auto open = openChannel;
+            if (persistent) {
+                const int frame = integer(request["startFrame"], 0, maxFrames-capacity);
+                result.setProperty("takeId", takes.begin(request["draftId"].toString(), frame, numbers, capacity));
+                open = [this] { return takes.openChannel(); };
+            }
+            capture = std::make_unique<Capture>(armed->size(), capacity, open);
             start(inputs);
             status(result);
-        } catch (...) { close(); throw; }
+        } catch (...) {
+            stopDevice();
+            const bool empty = !capture || capture->frames() < rate/100;
+            capture.reset();
+            if (empty && takes.activeId().isNotEmpty()) takes.erase();
+            else takes.release();
+            interrupted = false;
+            throw;
+        }
     } else if (op == "recordStatus") {
         require(capture != nullptr, "No recording is active.");
         result.setProperty("frames", capture->frames());
@@ -169,13 +186,38 @@ void Output::command(const var& request, DynamicObject& result, bool test) {
         result.setProperty("warning", capture->failed() ? capture->warning() :
                            fault ? String("The input device was interrupted.") : String{});
     } else if (op == "recordCancel") {
-        if (capture) close();
+        if (capture) {
+            stopDevice();
+            capture.reset();
+            interrupted = false;
+            if (takes.activeId().isNotEmpty()) takes.erase();
+        }
+    } else if (op == "takeList") {
+        result.setProperty("takes", takes.list());
+    } else if (op == "takeClaim") {
+        require(!capture && takes.activeId().isEmpty(), "Finish the current take first.");
+        result.setProperty("take", takes.claim(identifier(request["takeId"])));
+    } else if (op == "takeErase" || op == "takeRelease") {
+        require(takes.activeId() == identifier(request["takeId"]), "This recording has changed.");
+        if (capture) {
+            stopDevice();
+            capture.reset();
+            interrupted = false;
+        }
+        if (op == "takeErase") takes.erase();
+        else takes.release();
     } else throw std::runtime_error("Unknown device command.");
 }
 
-void Output::readRecording(int channel, int offset, float* target, int count) {
-    require(capture != nullptr && !device, "Stop the recording before reading it.");
-    capture->read(channel, offset, target, count);
+void Output::readRecording(int channel, int offset, float* target, int count, const String& takeId) {
+    require(takes.activeId() == takeId, "This recording has changed.");
+    if (capture) {
+        require(!device, "Stop the recording before reading it.");
+        capture->read(channel, offset, target, count);
+    } else {
+        require(takeId.isNotEmpty(), "Select a recording to recover.");
+        takes.read(channel, offset, target, count);
+    }
 }
 
 void Output::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputCount,

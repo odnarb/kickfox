@@ -217,7 +217,10 @@ function install(data,files,recovered=false){
 function statusText(s){$('#status').textContent=s}
 function measure(b){
   let energy=0,peak=0
-  for(let k=0;k<b.numberOfChannels;k++){let a=b.getChannelData(k);for(let i=0;i<a.length;i++){const v=a[i];energy+=v*v;peak=Math.max(peak,Math.abs(v))}}
+  for(let k=0;k<b.numberOfChannels;k++){
+    const read=KFMeter.channelReader(b,k)
+    for(let i=0;i<b.length;i++){const v=read(i);energy+=v*v;peak=Math.max(peak,Math.abs(v))}
+  }
   return {...KFMeter.bands(b),rms:rnd(db(Math.sqrt(energy/(b.length*b.numberOfChannels)))),peak:rnd(db(peak))}
 }
 function base64(bytes){

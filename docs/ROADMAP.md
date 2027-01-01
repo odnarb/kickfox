@@ -51,16 +51,20 @@ Start each experiment in a separate worktree with its own build directory, test 
 
 The Windows [offline export worker](../studio/native/DiskRender.cpp) now reads 4,096 frames per lane at a time and uses one mixer for the entire render. The [editor](../studio/src/sessions.js) saves changed media separately from the draft manifest. A five-minute 48 kHz stereo original at 24 bits with four 16-bit stereo stems uses 302.1 MiB of the new 320 MiB project allowance.
 
-The [large project check](../studio/tests/disk_project.py) measured peak private memory across Studio and WebView2 in two matched Windows runs with `--measure`. The new editor reads embedded audio in slices and reuses unchanged sources after comparing their bytes. Each row includes test fixtures and verification copies. Timings are single observations on this machine.
+The [large project check](../studio/tests/disk_project.py) samples private memory across Studio and WebView2 every 100 ms with `--measure`. The first disk streaming pass added sliced reads and reuse of unchanged media. At `5e17dd3`, import, save and reopen peaked at 4,267.9 MiB in a single run.
 
-| Five-minute project | Before at `5e17dd3` | With sliced reads and live streaming |
-| --- | ---: | ---: |
-| Import, save and reopen | 4,267.9 MiB / 29.2 s | 2,033.4 MiB / 11.2 s |
-| Recover after forced exit and export | 1,571.7 MiB / 15.9 s | 1,347.1 MiB / 8.6 s |
+The next pass reads standard 48 kHz 16/24-bit mono and stereo WAVs directly from their project bytes and streams the portable project to WebView2. The table shows medians from three paired runs on the same Windows PC, including synthetic fixtures and verification. Both builds ran the same check, which now reads individual samples without expanding whole channels.
+
+| Five-minute project | Live streaming at `2437912` | Direct WAV reads and streamed saves | Peak reduction |
+| --- | ---: | ---: | ---: |
+| Import, save and reopen | 2,002.4 MiB / 11.1 s | 644.6 MiB / 14.0 s | 67.8% |
+| Recover draft after forced exit and export | 1,311.5 MiB / 8.4 s | 772.0 MiB / 9.9 s | 41.1% |
 
 Live playback and analysis share the exporter's immutable disk cache. A separate run with `--playback` passed loop wrap, backward seek and concurrent analysis before export. Native comparisons covered edits, seek fades and slow reads. The Windows output check played one second of silence. Eight synthetic inputs preserved their alignment, and simulated writer stalls and failures preserved the complete prefix of the take.
 
-**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Investigate recovery of unfinished takes after a process crash. The editor still holds whole decoded sources for waveform drawing and editing. Profile those allocations before redesigning the media model.
+The [recording recovery test](../studio/tests/take_recovery.py) terminates a synthetic two-input capture and reopens Studio. Both inputs return at their original position after confirmation. Tests cover failed draft writes, duplicate prevention, grouped undo and confirmed discard. Only audio written across all inputs is recoverable. This test covers process exit. Power loss remains unverified.
+
+**Next for streaming.** Test physical multichannel inputs, device unplug and ASIO latency. Profile the extra time spent reading packed samples and assembling portable files. Compressed imports, nonstandard WAVs and review renders still allocate decoded audio.
 
 | Isolated experiment | Result | Decision |
 | --- | --- | --- |

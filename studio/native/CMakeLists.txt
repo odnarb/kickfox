@@ -58,12 +58,15 @@ FetchContent_Declare(webview2
 FetchContent_MakeAvailable(webview2)
 target_link_libraries(juce_audio PRIVATE juce::juce_audio_devices)
 target_compile_definitions(juce_audio PRIVATE JUCE_ASIO=1 JUCE_USE_WINRT_MIDI=0 JUCE_DIRECTSOUND=0)
-add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp)
+add_library(desktop_audio STATIC EngineBridge.cpp DiskRender.cpp DiskPlayback.cpp Output.cpp TakeStore.cpp)
 target_include_directories(desktop_audio PUBLIC "${webview2_SOURCE_DIR}/build/native/include")
 target_link_libraries(desktop_audio PUBLIC kickfox_engine)
 add_executable(disk_tests DiskTests.cpp)
 target_link_libraries(disk_tests PRIVATE desktop_audio)
 add_test(NAME disk_export COMMAND disk_tests)
+add_executable(take_store_tests TakeStoreTests.cpp)
+target_link_libraries(take_store_tests PRIVATE desktop_audio)
+add_test(NAME take_recovery COMMAND take_store_tests)
 target_compile_definitions(transport_tests PRIVATE KICKFOX_DEVICE_TESTS=1)
 target_link_libraries(transport_tests PRIVATE desktop_audio)
 
@@ -111,6 +114,9 @@ add_test(NAME native_package COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/native_package.py" "$<TARGET_FILE:KickfoxStudio>")
 set_tests_properties(native_editor native_bridge PROPERTIES TIMEOUT 85)
 set_tests_properties(native_package PROPERTIES TIMEOUT 130)
+add_test(NAME recording_relaunch COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/take_recovery.py" "$<TARGET_FILE:KickfoxStudio>" "$<TARGET_FILE:take_store_tests>")
+set_tests_properties(recording_relaunch PROPERTIES TIMEOUT 180)
 
 install(TARGETS KickfoxStudio KickfoxEffects RUNTIME DESTINATION . COMPONENT Studio)
 install(FILES "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION . RENAME ASIO-LICENSE.txt COMPONENT Studio)

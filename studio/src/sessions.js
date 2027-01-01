@@ -41,6 +41,7 @@ function sourceReader(size,previous){
 const assetChunk=60*1024,assetBatch=64
 const partKey=(asset,i)=>asset+'-'+String(i).padStart(5,'0')
 async function draft(action,value){
+  const localId=action==='put'&&window.kickfoxRecovery?recordingDraft():null
   const db=await storage()
   return new Promise((res,rej)=>{
     const tx=db.transaction('drafts',action==='get'?'readonly':'readwrite',{durability:'strict'})
@@ -104,7 +105,11 @@ async function draft(action,value){
       return {...f,asset,size:bytes.byteLength}
     })
     const keys=o.getAllKeys()
-    o.put({...value,files},'last')
+    // Local draft identity links an interrupted recording to its song. Keep
+    // it out of portable project files and the AI connection.
+    const snapshot={...value,files}
+    if(localId)snapshot.recordingDraft=localId
+    o.put(snapshot,'last')
     keys.onsuccess=()=>{
       try{
         for(const key of keys.result){
@@ -149,25 +154,63 @@ function cleanName(s){return String(s||'Untitled').trim().replace(/[\\\/:*?"<>|\
 function download(blob,name){
   const obj=URL.createObjectURL(blob),a=document.createElement('a');a.href=obj;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(obj),90000)
 }
-function projectBlob(){
-  // Keep schema 1 readable by other builds without constructing one huge
-  // base64 string. Multiples of three avoid padding inside a source.
-  const {files,...header}=serial(false)
-  const parts=[JSON.stringify(header).slice(0,-1),',"files":[']
-  const step=3*1024**2
-  for(const [i,{bytes,...info}] of files.entries()){
-    if(i)parts.push(',')
-    parts.push(JSON.stringify(info).slice(0,-1),',"bytes":"')
-    const source=new Uint8Array(bytes)
-    for(let n=0;n<source.length;n+=step)
-      parts.push(new Blob([base64(source.subarray(n,n+step))]))
-    parts.push('"}')
+function projectBlob({files,...header}=serial(false),progress=()=>{}){
+  // Emit schema 1 as WebView2 consumes it. Stacking hundreds of separate
+  // Blobs retains both their encoded payloads and the browser's copies.
+  const head=JSON.stringify(header).slice(0,-1)+',"files":['
+  const step=3*256*1024 // Multiples of three avoid padding inside a source.
+  function* parts(){
+    yield head
+    let sent=0
+    for(const [i,{bytes,...info}] of files.entries()){
+      yield (i?',':'')+JSON.stringify(info).slice(0,-1)+',"bytes":"'
+      const source=new Uint8Array(bytes)
+      for(let n=0;n<source.length;n+=step){
+        const chunk=source.subarray(n,n+step)
+        progress(sent+=chunk.length)
+        yield base64(chunk)
+      }
+      yield '"}'
+    }
+    yield ']}'
   }
-  return new Blob([...parts,']}'],{type:'application/octet-stream'})
+  const strings=parts(),encoder=new TextEncoder()
+  return new Response(new ReadableStream({
+    pull(controller){
+      const {done,value}=strings.next()
+      if(done)controller.close()
+      else controller.enqueue(encoder.encode(value))
+    }
+  }),{headers:{'Content-Type':'application/octet-stream'}}).blob()
 }
-function saveFile(){
-  download(projectBlob(),cleanName(project.name)+'.kickfox')
-  dirty=false;tip('Project download requested · includes all referenced audio and versions.')
+let savingProject=false
+async function saveFile(){
+  if(savingProject)return
+  const owner=project,gen=saveGen,snapshot=serial(false),name=cleanName(project.name)+'.kickfox'
+  const size=snapshot.files.reduce((n,f)=>n+f.bytes.byteLength,0)
+  let bar
+  if(size>8*1024**2){
+    modal('Saving project','<progress id="savingProject" aria-label="Packing audio"></progress><p>Including audio and versions in '+esc(name)+'</p>'+btn('close','','Cancel save','line'))
+    bar=$('#savingProject')
+  }else if(dialog.open)dialog.close()
+  const cancelled=()=>bar&&(!dialog.open||!bar.isConnected)
+  savingProject=true
+  try{
+    const blob=await projectBlob(snapshot,bytes=>{
+      if(cancelled())throw new DOMException('Save cancelled','AbortError')
+      if(bar)bar.value=bytes/size
+    })
+    if(cancelled())return
+    download(blob,name)
+    if(bar)dialog.close()
+    if(owner===project&&gen===saveGen)dirty=false
+    tip('Project download requested · includes all referenced audio and versions.')
+  }catch(e){
+    if(!cancelled()){
+      if(bar)dialog.close()
+      throw e
+    }
+  }finally{savingProject=false}
 }
 // Schema 1 stores each source as one unescaped Base64 string. Find long
 // spans between ASCII quotes by byte offset so UTF-8 names, whitespace and
@@ -254,7 +297,7 @@ async function openSnapshot(o,checkOpen){
     }
     if((total+=raw.byteLength)>MEDIA_BUDGET)throw Error('Project media cannot be restored in this build.')
     const reuse=old?.raw===raw
-    const buffer=reuse?old.buffer:await engine.decode(raw)
+    const buffer=reuse?old.buffer:await engine.decodeSource(raw)
     const stats=reuse?old.stats:measure(buffer)
     files.set(f.key,{name:f.name,raw,buffer,stats,...(f.pattern!=null?{pattern:KFInstrument.validate(f.pattern)}:{})})
   }
@@ -266,6 +309,7 @@ async function openSnapshot(o,checkOpen){
   o.exports=o.exports.filter(x=>x&&['name','artist','title','fingerprint'].every(k=>typeof x[k]==='string'))
     .map(x=>({...x,checked:x.checked===true}))
   o.passes=validPasses(o.passes)
+  delete o.recordingDraft
   delete o.files
   checkOpen?.()
   install(o,files,true)
@@ -273,7 +317,9 @@ async function openSnapshot(o,checkOpen){
 function projectMenu(){
   modal('Project','<div class="songSummary">'+icon('audio-lines',20)+'<b>'+esc(project.name)+'</b><span>'+mix.tracks.length+' tracks · '+fmt(dur(mix))+'</span></div>'+
   '<form id="projectForm"><div class="two">'+field('Song title','title',project.name)+field('Artist','artist',project.artist)+'</div><div class="actions">'+btn('rename','check','Update credits','line')+'</div></form>'+
-  '<div class="menu sessionMenu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('produce','blocks','Production tools')+btn('versions','history','Versions and exports')+btn('help','keyboard','Shortcuts and setup')+'</div><p>Save a project file to move your song. For an older offline draft, hold Shift while opening Studio.</p>')
+  '<div class="menu sessionMenu">'+btn('save','save','Save project with audio')+btn('open','folder-open','Open project file')+btn('new','file-plus-2','New project')+btn('demo','disc-3','Open Foxfire demo')+btn('produce','blocks','Production tools')+btn('versions','history','Versions and exports')+
+  (window.kickfoxRecovery?btn('recoverTakes','audio-lines','Recover recordings'):'')+
+  btn('help','keyboard','Shortcuts and setup')+'</div><p>Save a project file to move your song. For an older offline draft, hold Shift while opening Studio.</p>')
 }
 async function replaceSession(fn){
   if(dirty&&!confirm('Replace this working draft? Save a project file first to keep it.'))return
@@ -319,7 +365,7 @@ async function prepareImports(list){
       if(f.size>96*1024**2||f.size+total>MEDIA_BUDGET)throw Error('Too large for this local session.')
       const raw=await f.arrayBuffer()
       if([...activeMedia().values(),...batch].some(m=>m.raw&&sameBytes(m.raw,raw)))throw Error('Identical audio already loaded. Duplicate the clip to reuse it.')
-      const buffer=await engine.decode(raw)
+      const buffer=await engine.decodeSource(raw)
       if(buffer.duration<.01||buffer.duration>1200||seconds+buffer.duration>1800)throw Error('Use shorter source files in this preview.')
       const stats=measure(buffer)
       batch.push({name:f.name,buffer,stats,raw,key:id()});total+=raw.byteLength;seconds+=buffer.duration

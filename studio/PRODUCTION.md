@@ -12,9 +12,19 @@ The Windows build needs the x64 Visual C++ runtime and Microsoft Edge WebView2. 
 2. Pause at the desired start. Open the red **Record inputs** control or **Tools → Record inputs**. Select the input, then arm up to eight different channels from a single interface. With ASIO the input and output use the same driver.
 3. Select **Start recording**. Watch the input meters and stop before clipping. **Stop and keep** creates one aligned mono track per armed input. Undo removes the take as a group. Use **Discard** to reject it. Save the project to keep the audio.
 
-Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. A background writer saves each input to a temporary file. The recording limit depends on the remaining timeline and the project's 320 MiB media budget. Leave room for temporary 32-bit audio in addition to the 24-bit project files.
+Recording uses 48 kHz. Choose devices that support that rate. The transport stays paused during capture. Direct monitoring and overdubbing are outside this build. A background writer saves each input in the Windows account’s local Studio folder. The recording limit depends on the remaining timeline and the project's 320 MiB media budget. Leave room for the 32-bit recovery audio in addition to the 24-bit project files.
 
-If the device disconnects, the writer falls behind or the disk fills up, Studio stops recording. When usable audio remains, choose **Keep partial take** to preserve the complete frames shared by all inputs or **Discard** to remove them. The temporary recording is deleted on process exit. Finish and save a take before closing Studio.
+If the device disconnects, the writer falls behind or the disk fills up, Studio stops recording. When usable audio remains, choose **Keep partial take** to preserve the complete frames shared by all inputs or **Discard** to remove them.
+
+### Recover an unfinished recording
+
+After an unexpected exit, reopen Studio under the same Windows account. Check the recording time, duration, inputs and starting position. Choose **Restore tracks** to put all available inputs back into the matching draft. A single Undo removes them together.
+
+If the song is different, choose **Later**, open the intended song and use **Project → Recover recordings**. **Add to this song** explicitly places the take in the open song. **Discard…** asks before deleting the selected recovery copy. Studio skips recordings still open in other windows.
+
+Studio keeps the files in `%LOCALAPPDATA%\Kickfox\Studio\Recordings` until the draft with the added tracks is saved or you discard the take. If draft storage fails, save a portable project with **Ctrl S**. Check that it reopens correctly before discarding the recovery copy. Keep project backups because the automatic draft is replaced when you work on another song.
+
+Recovery needs at least 10 ms of complete audio across all armed inputs. A crash can lose the unwritten tail in the two-second queue. A power failure or damaged disk may lose more.
 
 ## Build a part
 

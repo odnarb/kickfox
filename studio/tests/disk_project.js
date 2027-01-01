@@ -53,7 +53,7 @@
     check($('#status').textContent==='Draft saved',$('#status').textContent)
     verify(await draft('get'))
     stage='portable save'
-    saveFile()
+    await saveFile()
     check(output.name.endsWith('.kickfox')&&output.blob.size>bytes*4/3,'Missing project download')
     stage='portable reopen'
     const original=media
@@ -112,13 +112,18 @@
     check(Number.isFinite(stats?.lufs)&&Number.isFinite(stats?.truePeak),'Missing full render metering')
     // Confirm the accepted -3 dB master actually reached both channels, all
     // the way to the final frame. The generated tones repeat every second.
-    const gain=10**(-3/20)
+    // Check exactly the same positions without decoding a five-minute
+    // channel for every individual sample on a packed source.
+    const gain=10**(-3/20),point=new Float32Array(1)
     for(const frame of [1,rate*10-1,rate*10,rate*seconds-1]){
       const pcm=new Uint8Array(await blob.slice(44+6*frame,50+6*frame).arrayBuffer())
       for(let ch=0;ch<2;ch++){
         const p=ch*3
         const sample=(pcm[p]<<8 | pcm[p+1]<<16 | pcm[p+2]<<24)>>8
-        const sum=mix.tracks.reduce((n,t)=>n+media.get(t.media).buffer.getChannelData(ch)[frame],0)
+        const sum=mix.tracks.reduce((n,t)=>{
+          media.get(t.media).buffer.copyFromChannel(point,ch,frame)
+          return n+point[0]
+        },0)
         check(Math.abs(sample-Math.round(sum*gain*8388608))<=2,'Unexpected approved master PCM')
       }
     }

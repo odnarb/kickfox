@@ -53,6 +53,12 @@ dialog.deviceDialog{width:min(620px,94vw)}
 #devicePlan:has(#deviceApply:disabled) #takeLimit{color:#ffb597}
 #audioStatus,#takeStatus{font-size:13px;margin-top:0}
 #devicePlan .actions{padding-top:14px;border-top:1px solid var(--outline);margin:0}
+.takeStamp{display:flex;align-items:center;gap:9px;color:var(--aqua);font-weight:600}
+.takeSummary{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:14px;margin:18px 0;padding:14px 0;border-block:1px solid var(--outline)}
+.takeSummary dt,#takeWait{font-size:13px;color:var(--muted)}
+.takeSummary dd{margin:6px 0 0;font:600 16px var(--mono)}
+#takeNote{overflow-wrap:anywhere}
+#takeRecovery #eraseTake{margin-right:auto;color:#ffb597}
 #takeTime{font:600 26px var(--mono);color:var(--fire)}
 #takeTime:before{content:'';display:inline-block;width:11px;height:11px;margin-right:10px;background:#ff795f;border-radius:50%;vertical-align:middle}
 #liveInput .listrow{padding-block:10px}

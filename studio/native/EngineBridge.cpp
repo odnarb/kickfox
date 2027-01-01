@@ -184,14 +184,15 @@ void EngineBridge::dispatch(const var& request) {
             revision = id;
             current = {};
         } else if (op == "audioSettings" || op == "configureAudio" || op == "recordStart" ||
-                   op == "recordStatus" || op == "recordStop" || op == "recordCancel") {
+                   op == "recordStatus" || op == "recordStop" || op == "recordCancel" ||
+                   op == "takeList" || op == "takeClaim" || op == "takeRelease" || op == "takeErase") {
             output.command(request, *result.getDynamicObject(), testMode);
             if (op == "configureAudio" || op == "recordStart" || op == "recordCancel") current = {};
         } else if (op == "recordRead") {
             const int channel = integer(request["channel"], 0, Capture::maxInputs - 1);
             const int offset = integer(request["offset"], 0, maxFrames - 1);
             auto block = allocate(id, integer(request["frames"], 1, Capture::packet), 1);
-            output.readRecording(channel, offset, block.data, block.frames);
+            output.readRecording(channel, offset, block.data, block.frames, request["takeId"].toString());
             return transfer(block, false);
         } else if (op == "devices") {
             Array<var> names;

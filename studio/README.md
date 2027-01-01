@@ -41,7 +41,7 @@ CMake fetches the pinned JUCE source on first use. To build offline, pass `-DFET
 - [Windows export](native/DiskRender.cpp) reads 4,096 frames per lane at a time. The editor receives up to ten seconds per transfer, meters across block boundaries and checks every WAV block before download.
 - [Mixer](native/Mixer.cpp) processes 48 kHz stereo blocks for playback and full-song rendering. [Transport](native/Transport.cpp) handles looping, seeks, metering and short transitions between edits. The offline worker always excludes the loop and listening compensation. Room uses a short stereo delay network.
 - [Windows output](native/Output.cpp) defaults to WASAPI with a shared-mode fallback. Use the headphones menu to select an installed ASIO driver or configure input and buffer size. Recording requires an explicit choice of inputs. Studio stores a separate mono take for each armed channel.
-- [Recording](native/Capture.cpp) uses a two-second queue per input and a separate disk writer. Eight inputs use about 2.93 MiB for the sample queue. After stop, each mono take moves to the editor in one-second packets. If the disk stalls, Studio offers to keep the complete audio shared by all inputs when possible. A crash during recording loses the unfinished take.
+- [Recording](native/Capture.cpp) uses a two-second queue per input and a separate disk writer. Eight inputs use about 2.93 MiB for the sample queue. The [Windows recording store](native/TakeStore.cpp) tracks the original input numbers and start frame. After stop or recovery, one-second packets become mono 24-bit WAVs. The store keeps the audio until the draft transaction commits or the user discards the take.
 - Studio uses installed ASIO drivers and a separate offline VST3 host. Review the bundled JUCE, ASIO, VST3 and WebView2 notices before distribution.
 
 ## Demo session
@@ -80,6 +80,8 @@ Drag clips to move them and side grips to trim. The dots adjust fades. The **Cli
 | Close a menu or dialog, cancel a drag, leave immersive mode or hide the assistant | Escape |
 
 The latest draft uses the local WebView2 profile when available. Autosave reuses unchanged audio and commits new sources and the edit together. Wait for **Draft saved** before closing. Older drafts upgrade on the next save. Recovery restores the last completed save in that profile, which can differ between application paths and ports.
+
+If Studio exits mid-take, check the [recording recovery prompt](PRODUCTION.md#recover-an-unfinished-recording) on the next launch or choose **Project → Recover recordings**. You choose which recording to use and whether to add it to the current song. Only complete frames written across all inputs are available. Audio still in the queue can be lost.
 
 Save a **.kickfox** file with Ctrl S to keep the referenced audio, working edit, named versions and accepted mix decisions together. Reopen it from the song menu. Check that the download completed before replacing a draft. Keep a portable copy before returning to an older Studio build. Older builds cannot read the incremental draft store and have lower project size limits.
 
@@ -129,7 +131,7 @@ The WAV master is 48 kHz, stereo, 24-bit PCM. The optional MP3 is tagged at 256 
 
 One local song, up to 64 lanes, 20 minutes of arrangement, 15 minutes for MP3, 32 files per import, 96 MiB per imported file and 320 MiB of encoded media per project. Portable project files can be up to 460 MiB including base64 and metadata. Keep source backups.
 
-Budget up to 1 GiB for the native source cache plus room for recordings, drafts, active jobs and final files. Opening a standard Studio project reads large embedded audio fields in 1 MiB slices and reuses exact matches in the current session. Unusually escaped fields use the full JSON parser. The editor still holds encoded and decoded sources, completed takes and the final download. Review renders and MP3 verification use memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
+Budget up to 1 GiB for the native source cache plus room for recordings, drafts, active jobs and final files. The editor reads standard 48 kHz mono and stereo 16/24-bit PCM WAVs directly from the project bytes. Other sample rates, extra WAV chunks and compressed sources still use the browser decoder. Saving streams the existing project format in chunks. Large saves show progress and can be canceled. Opening reads large embedded audio fields in 1 MiB slices and reuses exact matches in the current session. Unusually escaped fields use the full JSON parser. Review renders, downloads and MP3 verification can still use memory proportional to duration. Closing the export dialog cancels the job and discards the partial result.
 
 The three-band EQ uses shelves at 150 Hz and 6 kHz and a 1 kHz bell. Compression uses a linked stereo detector. Room adds a short stereo reverb and tails stop at the song boundary. Peak guard is a soft clipper with a −1 dBFS sample ceiling. It provides no true-peak guarantee. The demo measures the decoded source, including its quiet passages. A clipped source cannot be repaired by turning down the output.
 
@@ -140,7 +142,7 @@ VST3 processing renders a new clip for review. Live inserts, automatic beat alig
 These are the original Windows results for Studio 0.5 before integration with the revised Codex launcher. The workstation test used the Foxfire project. The native editor and helper exported a 35-second, 48 kHz, 24-bit stereo WAV. A Windows Codex app-server discovered the three MCP tools in a temporary session, measured the mix, staged a silent preview and rejected stale edits and access after disconnect. A physical Samsung phone imported the exported WAV in Kickfox. The import acknowledgement does not confirm a listening check.
 
 - Windows shared output processed 48,000 silent frames. The driver reported a 448-frame buffer and 9.33 ms output latency on this workstation. Round-trip latency was not measured.
-- Synthetic channel tests verified capture bounds and alignment. The recording UI test used two simulated inputs. A test VST3 gain processor verified parameter changes, 37 samples of delay compensation and the last sample of both channels.
+- Synthetic channel tests cover capture bounds and alignment. The [relaunch test](tests/take_recovery.py) terminates a two-input writer and checks the actual Windows recovery dialog, a failed draft save, successful restore, grouped undo, reopen and confirmed discard. A test VST3 gain processor verified parameter changes, 37 samples of delay compensation and the last sample of both channels.
 - Piano roll edits, drum patterns, MIDI interchange, automation, project recovery and undo passed. Local mastering measured −14.02 LUFS on the demo with a −14 target. The real Demucs model produced four aligned parts. Ollama-specific tests used simulated replies.
 - No human listening result was recorded during this run. Physical input, ASIO driver operation and device unplug recovery need separate checks. The automated suite never starts a live input device or checks off a phone review.
 

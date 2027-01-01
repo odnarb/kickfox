@@ -124,6 +124,30 @@ test('Draft upgrade, incremental edits, rollback and replacement preserve the co
   assert.deepEqual(results, [true,true,true,-4,true,-6,true,true,true])
 })
 
+test('A cancelled portable save leaves the draft dirty and the next save can finish', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  await page.evaluate(async () => {
+    const original = media.get('fox')
+    const bytes = new Uint8Array(9*1024**2 + 1)
+    bytes[bytes.length-1]=177
+    media.set('fox',{...original,raw:bytes.buffer})
+    let output
+    download=blob=>{output=blob}
+    dirty=true
+    const job=saveFile()
+    if(!dialog.open || !$('#savingProject') || window.kickfoxCloseState()!==2)throw Error('No save progress')
+    dialog.close()
+    await job
+    if(output || !dirty || savingProject)throw Error('Cancelled save was published')
+    await saveFile()
+    if(!output || dirty || dialog.open || savingProject)throw Error('Could not retry save')
+    const file=(await readProject(output)).files[0]
+    if(!sameBytes(await readAudio(file.bytes,null,MEDIA_BUDGET),bytes.buffer))throw Error('Saved audio changed')
+  })
+})
+
 test('Portable slices reuse exact audio, preserve changed bytes and reject damaged projects', async t => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   t.after(() => browser.close())
@@ -156,7 +180,11 @@ test('Portable slices reuse exact audio, preserve changed bytes and reject damag
     let failed = false
     try { await openSnapshot(invalid) } catch { failed = true }
     if (!failed || project !== before || media.get('fox') !== next) throw Error('Corrupt file replaced the session')
-    const opening = $('#openFile').onchange({target:{files:[projectBlob()]}})
+    const portable = await projectBlob()
+    const encoded = JSON.parse(await portable.text())
+    if (encoded.name!==data.name || encoded.files[0].bytes!==data.files[0].bytes)
+      throw Error('Streamed save changed metadata or audio')
+    const opening = $('#openFile').onchange({target:{files:[portable]}})
     if (!dialog.open || !$('#opening')) throw Error('Missing cancel control')
     dialog.close()
     await opening
@@ -186,6 +214,39 @@ test('Portable slices reuse exact audio, preserve changed bytes and reject damag
       const audio = new Blob([base64(bytes)])
       const decoded = await readAudio(audio, null, length)
       if (!sameBytes(decoded,bytes.slice().buffer)) throw Error('Padding error at '+length)
+    }
+  })
+})
+
+test('Packed session audio matches the browser decoder, trimmed production clips and JUCE uploads', async t => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const page = await open(browser)
+  await page.evaluate(async () => {
+    const source = engine.ctx.createBuffer(2,48001,48000)
+    for (let ch=0;ch<2;ch++) {
+      const samples = source.getChannelData(ch)
+      for (let i=0;i<samples.length;i++) samples[i]=Math.sin(i/(7+ch))
+    }
+    for (const mono of [true,false]) {
+      const raw = await engine.wav(source,mono).arrayBuffer()
+      const decoded = await engine.decode(raw)
+      const packed = await engine.decodeSource(raw)
+      if (!packed.channelReader || packed.length!==decoded.length ||
+          JSON.stringify(measure(packed))!==JSON.stringify(measure(decoded)))
+        throw Error('Source analysis changed')
+      packed.getChannelData=()=>{throw Error('Expanded a full source channel')}
+      media.set('packed',{buffer:packed,raw})
+      const trimmed = selectedPCM({media:'packed',in:55/48000,out:220/48000})
+      await engine.upload(packed)
+      for (let ch=0;ch<2;ch++) {
+        const input = ch%decoded.numberOfChannels
+        const samples = decoded.getChannelData(input)
+        const clip = trimmed.getChannelData(ch)
+        if (clip.length!==165 || clip.some((v,i)=>v!==samples[i+55])) throw Error('Incorrect production clip')
+        if (samples.some((v,i)=>v!==window.lastUpload.data[input*samples.length+i]))
+          throw Error('Incorrect playback samples')
+      }
     }
   })
 })

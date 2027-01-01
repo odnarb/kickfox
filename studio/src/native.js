@@ -10,6 +10,46 @@
 
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 
+  // Sessions already retain the immutable WAV for autosave and portable files.
+  // Read canonical 48 kHz PCM in place instead of keeping another Float32 copy.
+  // Extra chunks, other rates and nonstandard headers use the browser decoder.
+  function pcmSource(bytes){
+    if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<44)return
+    const h=new DataView(bytes),u16=i=>h.getUint16(i,true),u32=i=>h.getUint32(i,true)
+    const channels=u16(22),width=u16(34)/8,stride=width*channels,size=u32(40)
+    if(h.getUint32(0)!==0x52494646||u32(4)!==bytes.byteLength-8||
+       h.getUint32(8)!==0x57415645||h.getUint32(12)!==0x666d7420||u32(16)!==16||
+       u16(20)!==1||(channels!==1&&channels!==2)||(width!==2&&width!==3)||
+       u32(24)!==RATE||u32(28)!==RATE*stride||u16(32)!==stride||
+       h.getUint32(36)!==0x64617461||!size||size%stride||44+size+size%2!==bytes.byteLength)return
+    const length=size/stride,pcm=new Uint8Array(bytes,44,size)
+    function channelReader(ch){
+      if(!Number.isInteger(ch)||ch<0||ch>=channels)throw new RangeError('Invalid audio channel.')
+      const start=ch*width
+      // Left-align the sign bit in a signed 32-bit word, then normalize.
+      return width===2 ? i=>{
+        const p=start+i*stride
+        return (pcm[p]<<16|pcm[p+1]<<24)/2**31
+      } : i=>{
+        const p=start+i*stride
+        return (pcm[p]<<8|pcm[p+1]<<16|pcm[p+2]<<24)/2**31
+      }
+    }
+    function copyFromChannel(dest,ch,first=0){
+      const read=channelReader(ch),count=Math.min(dest.length,length-first)
+      for(let i=0;i<count;i++)dest[i]=read(first+i)
+    }
+    return {
+      sampleRate:RATE,numberOfChannels:channels,length,duration:length/RATE,
+      channelReader,copyFromChannel,
+      getChannelData(ch){
+        const data=new Float32Array(length)
+        copyFromChannel(data,ch)
+        return data
+      }
+    }
+  }
+
   class KFNativeAudio {
     constructor(view,report){
       this.ctx=new AudioContext({sampleRate:RATE,latencyHint:'interactive'})
@@ -97,6 +137,14 @@
       }).catch(this.report)
     }
 
+    async decodeSource(bytes){
+      const source=pcmSource(bytes)
+      if(!source)return this.decode(bytes)
+      // Allow input and paint between full-track scans on draft recovery.
+      await new Promise(resolve=>setTimeout(resolve,0))
+      return source
+    }
+
     async decode(bytes) {
       const input = ArrayBuffer.isView(bytes)
         ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
@@ -167,7 +215,7 @@
           const count=Math.min(step,b.length-pos)
           await this.request('allocate',{key,frames:count,channels},(m,data)=>{
             if(data.length!==channels*count)throw Error('Incorrect JUCE source buffer size.')
-            for(let i=0;i<channels;i++)data.set(b.getChannelData(i).subarray(pos,pos+count),i*count)
+            for(let i=0;i<channels;i++)b.copyFromChannel(data.subarray(i*count,(i+1)*count),i,pos)
           })
           await this.request('commit',{key,total:b.length})
           progress(pos+count)

@@ -100,6 +100,13 @@ async function deviceDialog(recording){
       await engine.request('configureAudio',config)
       if(!visible())return
       if(!recording){dialog.close();return}
+      if(window.kickfoxRecovery){
+        plan.draftId=recordingDraft()
+        plan.startFrame=Math.round(start*48000)
+        status.textContent='Saving the song before recording…'
+        await checkpointTake().catch(()=>{plan.noDraft=true})
+        if(!visible())return
+      }
       const s=await engine.request('recordStart',plan)
       if(!visible()){await engine.request('recordCancel');return}
       recordingDialog(plan,start,s)
@@ -115,33 +122,166 @@ async function deviceDialog(recording){
   await refresh(true)
 }
 
-// Only one second of one input crosses WebView2 at once. Fill the final
-// editor and project buffers directly, including RIFF padding on the last page.
-async function readRecording(channel,total,progress){
-  const buffer=engine.ctx.createBuffer(1,total,48000),plane=buffer.getChannelData(0)
+// Only one second of one input crosses WebView2 at once. Keep the same
+// 24-bit samples in the editor, on disk and after reopening the project.
+async function readRecording(channel,total,progress,takeId){
   const wav=new Uint8Array(44+total*3+total%2)
   wav.set(engine.wavHeader(total,48000,true))
   for(let offset=0;offset<total;offset+=48000){
     const frames=Math.min(48000,total-offset)
-    await engine.request('recordRead',{channel,offset,frames},(m,data)=>{
+    await engine.request('recordRead',{channel,offset,frames,...(takeId?{takeId}:{})},(m,data)=>{
       if(m.channels!==1||m.frames!==frames||data.length!==frames)throw Error('Unexpected recording block.')
-      plane.set(data,offset)
       const part={length:frames,numberOfChannels:1,getChannelData:()=>data}
       wav.set(engine.encodePCM(part,true).subarray(0,frames*3),44+offset*3)
     })
     progress((offset+frames)/total)
   }
+  const buffer=await engine.decodeSource(wav.buffer)
   return {buffer,raw:wav.buffer,stats:measure(buffer)}
+}
+
+// The local link belongs to this draft, never to an imported project file.
+const recordingDraftIds=new WeakMap()
+function recordingDraft(){
+  if(!recordingDraftIds.has(project))recordingDraftIds.set(project,id())
+  return recordingDraftIds.get(project)
+}
+async function checkpointTake(){
+  const job=++saveGen
+  clearTimeout(saveTimer)
+  saveTimer=null
+  try{
+    await draft('put',serial(false))
+    if(saveGen===job)statusText('Draft saved')
+  }catch(e){
+    if(saveGen===job)statusText('Draft unavailable · save a file')
+    throw e
+  }
+}
+
+const takeKey=(take,i)=>'take_'+take.id+'_'+i
+function takeIssue(take){
+  const active=activeMedia(),count=take.armed.length
+  // A crash can land between committing the draft and removing the files.
+  if(take.id&&take.armed.some((_,i)=>active.has(takeKey(take,i))))
+    return 'This recording is already in the song. Check your tracks before discarding the recovery copy.'
+  let bytes=count*(44+take.frames*3+take.frames%2)
+  for(const f of active.values())bytes+=f.raw.byteLength
+  if(Math.max(active.size,mix.tracks.length)+count>64||bytes>MEDIA_BUDGET)
+    return 'This song has no room for the recording. Open a smaller project and choose Recover recordings.'
+}
+async function releaseTake(takeId){
+  await (takeId?engine.request('takeRelease',{takeId}):engine.request('recordCancel')).catch(()=>{})
+}
+async function keepTake(take,owner,status){
+  const {armed,frames,id:takeId}=take,start=take.startFrame/48000,files=[]
+  const check=()=>{
+    if(project!==owner)throw Error('Project changed during capture.')
+    canEdit()
+    const issue=takeIssue(take)
+    if(issue)throw Error(issue)
+  }
+  check()
+  for(const [i,input] of armed.entries()){
+    const name='Input '+input+' · Take '+(media.size+1)
+    const audio=await readRecording(i,frames,fraction=>{
+      status.textContent='Saving input '+input+' · '+Math.round(100*(i+fraction)/armed.length)+'%'
+    },takeId)
+    files.push({key:takeId?takeKey(take,i):id(),name,...audio})
+  }
+  check()
+  const next=copy(mix)
+  for(const f of files){
+    next.tracks.push(record(f.name,f.key,f.stats,0,f.buffer.duration,start,next.tracks.length))
+    media.set(f.key,{...f,name:f.name+'.wav'})
+    engine.buffers.set(f.key,f.buffer)
+  }
+  loop=false;range=[0,Math.max(...next.tracks.map(end))]
+  commit('record inputs',next,next.tracks.at(-files.length).id)
+  zoomTo(1);seek(start)
+  if(!takeId)return engine.request('recordCancel')
+  status.textContent='Saving the draft…'
+  try{await checkpointTake()}
+  catch{throw Error('Tracks added. The draft could not be saved. Save a project file now. The recovery copy is still on disk.')}
+  try{await engine.request('takeErase',{takeId})}
+  catch{throw Error('Tracks saved to the draft. Studio could not remove the recovery copy.')}
+}
+
+async function recoverTakes(startup=false){
+  if(takeActive)return
+  const owner=project
+  const {takes}=await engine.request('takeList')
+  if(project!==owner||takeActive)return
+  if(!takes.length){
+    if(!startup)modal('Recover recordings','<p>No unfinished recordings found on this device.</p><div class="actions">'+btn('close','','Done','line')+'</div>')
+    return
+  }
+  const stamp=t=>new Date(t.createdMs).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'})
+  modal('Recover a recording','<section id="takeRecovery">'+
+    (takes.length===1?'<div class="takeStamp">'+icon('audio-lines',20)+esc(stamp(takes[0]))+'</div>':
+      '<label>Unfinished recording<select id="whichTake">'+takes.map((t,i)=>'<option value="'+i+'">'+esc(stamp(t))+' · '+fmt(t.frames/48000)+'</option>').join('')+'</select></label>')+
+    '<dl class="takeSummary"></dl><p id="takeNote"></p><p id="takeWait" role="status"></p>'+
+    '<div class="actions"><button class="line" id="eraseTake">Discard…</button>'+btn('close','','Later','line')+
+    '<button class="primary" id="restoreTake"></button></div></section>')
+  dialog.classList.add('deviceDialog')
+  const select=$('#whichTake'),restore=$('#restoreTake'),erase=$('#eraseTake'),status=$('#takeWait')
+  const matches=t=>t.draftId===recordingDraftIds.get(owner)
+  if(select)select.selectedIndex=Math.max(0,takes.findIndex(matches))
+  const selected=()=>takes[select?.selectedIndex||0]
+  function show(){
+    const take=selected(),same=matches(take),issue=takeIssue(take)
+    $('.takeSummary').innerHTML=[['Duration',fmt(take.frames/48000)],['Inputs',take.armed.join(', ')],['Starts at',fmt(take.startFrame/48000)]]
+      .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')
+    $('#takeNote').textContent=issue||(same?'Restore the saved audio to “'+owner.name+'”. You can undo all inputs together.':
+      'This recording could belong to a different draft. Add it to “'+owner.name+'” or choose Later to open the original song.')
+    status.textContent='Later keeps the recording on this device.'
+    restore.textContent=same?'Restore tracks':'Add to this song'
+    restore.disabled=!!issue
+    $('#error').hidden=true
+  }
+  const block=e=>e.preventDefault()
+  async function decide(discard){
+    const take=selected(),takeId=take.id
+    if(takeActive||discard&&!confirm('Permanently delete this recovery copy from this device?'))return
+    takeActive=true
+    dialog.addEventListener('cancel',block)
+    const controls=$$('#dialog button,#whichTake')
+    for(const el of controls)el.disabled=true
+    try{
+      if(!discard){canEdit();engine.pause()}
+      const {take:current}=await engine.request('takeClaim',{takeId})
+      if(current.id!==takeId||current.draftId!==take.draftId||current.frames!==take.frames||
+         current.startFrame!==take.startFrame||String(current.armed)!==String(take.armed))
+        throw Error('Recording changed. Reopen Recover recordings from Project.')
+      if(discard)await engine.request('takeErase',{takeId})
+      else await keepTake(current,owner,status)
+      dialog.close()
+      tip((discard?'Recovery copy discarded.':'Recording restored.')+(takes.length>1?' More recordings are available in Project.':''))
+    }catch(e){
+      await releaseTake(takeId)
+      for(const el of controls)el.disabled=false
+      show()
+      error(e)
+    }finally{
+      dialog.removeEventListener('cancel',block)
+      takeActive=false
+    }
+  }
+  if(select)select.onchange=show
+  restore.onclick=()=>decide(false)
+  erase.onclick=()=>decide(true)
+  show()
 }
 
 // A closed dialog can still be writing the take. Its elements also remain
 // mounted after completion, so the window cannot infer this from the DOM.
 let takeActive=false
-function recordingDialog({armed,capacity},start,initial){
+function recordingDialog({armed,capacity,noDraft},start,initial){
   takeActive=true
   modal('Recording at '+fmt(start),'<section id="liveInput"><div class="armHead"><h2 id="takeTime">00:00.00</h2><small>Input peaks · dBFS</small></div><p id="takeStatus">'+esc(deviceStatus(initial,true))+'</p>'+
     armed.map(n=>'<div class="listrow"><span>Input '+n+'</span><div class="meter"><i></i></div><kbd>−∞</kbd></div>').join('')+
-    '<p id="takeHint">Recording to temporary disk storage. Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
+    '<p id="takeHint">'+(noDraft?'Draft unavailable. Save a project file after recording. ':'')+
+    'Recording to disk. Stops at '+fmt(capacity/48000,0)+'. Closing this window keeps the take.</p>'+
     '<div class="actions"><button id="takeDiscard" class="line">Discard</button><button class="primary" id="takeStop" autofocus>Stop and keep</button></div></section>')
   dialog.classList.add('deviceDialog')
   const stop=$('#takeStop'),discard=$('#takeDiscard'),rows=$$('#dialog .listrow')
@@ -178,30 +318,11 @@ function recordingDialog({armed,capacity},start,initial){
         if(!accept){await engine.request('recordCancel');dialog.close();return}
         reason='Partial take'
       }
-      const files=[]
-      for(const [i,input] of armed.entries()){
-        const name='Input '+input+' · Take '+(media.size+1)
-        const audio=await readRecording(i,frames,fraction=>{
-          status.textContent='Saving input '+input+' · '+Math.round(100*(i+fraction)/armed.length)+'%'
-        })
-        files.push({key:id(),name,...audio})
-      }
-      await engine.request('recordCancel') // Release the completed temporary files.
-      if(project!==owner)throw Error('Project changed during capture.')
-      canEdit()
-      const next=copy(mix)
-      for(const f of files){
-        next.tracks.push(record(f.name,f.key,f.stats,0,f.buffer.duration,start,next.tracks.length))
-        media.set(f.key,{...f,name:f.name+'.wav'})
-        engine.buffers.set(f.key,f.buffer)
-      }
-      loop=false;range=[0,Math.max(...next.tracks.map(end))]
-      commit('record inputs',next,next.tracks.at(-files.length).id)
-      zoomTo(1);seek(start)
+      await keepTake({id:initial.takeId,armed,frames,startFrame:Math.round(start*48000)},owner,status)
       dialog.close()
-      tip((reason?reason+' · ':'')+files.length+' '+(files.length===1?'track':'tracks')+' kept · '+fmt(frames/48000))
+      tip((reason?reason+' · ':'')+channels+' '+(channels===1?'track':'tracks')+' kept · '+fmt(frames/48000))
     }catch(e){
-      await engine.request('recordCancel').catch(()=>{})
+      await releaseTake(initial.takeId)
       dialog.close();error(e)
     }finally{
       takeActive=false

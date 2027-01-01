@@ -67,12 +67,13 @@ async function act(b,op=b.dataset.act){
     case 'joinFocus':if(zoom>1)zoomTo(1);else if(focusJoin(transitionPair()||overlapPair()))redraw();break
     case 'compose':openComposer();break
     case 'record':await openRecording();break
+    case 'recoverTakes':await recoverTakes();break
     case 'produce':openProduction();break
     case 'rename':if(!getField('title'))throw Error('Give the song a name.');project.name=getField('title');project.artist=getField('artist');dialog.close();redraw();saveSoon();break
     case 'open':$('#openFile').click();break
     case 'new':await replaceSession(()=>install(freshSession('Untitled','',[]),new Map()));break
     case 'demo':await replaceSession(demo);break
-    case 'save':saveFile();if(dialog.open)dialog.close();break
+    case 'save':await saveFile();break
     case 'resetChannel':edit('channel processing',n=>{const t=n.tracks.find(t=>t.id===mixerTrack);Object.assign(t,{low:0,mid:0,high:0,compress:0,space:0})});break
     case 'workspace':setWorkspace(b.dataset.view);break
     case 'connect':
@@ -338,8 +339,16 @@ async function boot(){
   $('#app').inert=true
   try{
     let o;try{o=await draft('get')}catch{}
-    if(o){try{await openSnapshot(o)}catch(e){await demo();tip('Draft could not be opened. Try a saved project file.')}}
+    if(o){
+      try{
+        const localId=o.recordingDraft
+        await openSnapshot(o)
+        if(typeof localId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(localId))
+          recordingDraftIds.set(project,localId)
+      }catch(e){await demo();tip('Draft could not be opened. Try a saved project file.')}
+    }
     else await demo()
+    if(window.kickfoxRecovery)try{await recoverTakes(true)}catch{tip('Could not check unfinished recordings. Retry from Project.')}
   }finally{$('#app').inert=false}
   initLink();requestAnimationFrame(animate)
   if(window.kickfoxHelperUnavailable)tip('Studio opened offline. Check the application folder to restore Codex and local tools.')

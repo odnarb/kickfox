@@ -101,6 +101,7 @@ def exercise(page, args):
         page.click('dialog [data-act=close]')
         page.wait_for_timeout(100)
         # Exercise the production UI with a synthetic two-channel capture.
+        state("window.kickfoxRecovery=true")
         page.click('#productionActions [data-act=record]')
         expect(page.locator('#deviceApply')).to_be_enabled()
         page.fill('#audioArmed','1,1')
@@ -110,10 +111,13 @@ def exercise(page, args):
         expect(page.locator('#audioArmed')).to_have_value('1, 2')
         expect(page.locator('#takeLimit')).to_contain_text('2 armed')
         assert state("!window.lastCapture")
+        start_frame = state('Math.round(engine.position*48000)')
         page.click('#deviceApply')
         expect(page.locator('#liveInput kbd').first).to_have_text('-12.0')
         expect(page.locator('#liveInput kbd').last).to_have_text('-6.0')
         assert state('window.kickfoxCloseState()') == 2
+        assert state("window.lastCapture.startFrame") == start_frame
+        assert state("draft('get').then(o=>o.recordingDraft===window.lastCapture.draftId && !!o.recordingDraft)")
         page.click('#takeStop')
         until("!dialog.open && mix.tracks.length===4")
         until('saveTimer==null')
@@ -122,7 +126,8 @@ def exercise(page, args):
         assert state("engine.buffers.get(mix.tracks[2].media).numberOfChannels===1")
         assert state("engine.buffers.get(mix.tracks[3].media).getChannelData(0)[200]===-.5")
         assert state("window.lastCapture.armed") == [1,2]
-        assert state("window.releasedCapture")
+        assert state("window.releasedCapture && window.captureDisposition==='takeErase'")
+        assert state("draft('get').then(o=>o.mix.tracks.length===4 && o.files.length===3)")
         assert state("mix.tracks.slice(2).every(t => new DataView(media.get(t.media).raw).getUint16(22,true) === 1)")
         state("historyMove(true)")
         assert state("mix")==original and state("activeMedia().size===1")
@@ -135,6 +140,7 @@ def exercise(page, args):
             assert state("!window.releasedCapture && takeActive")
             page.click('#takeStop' if keep else '#takeDiscard')
             until("!dialog.open && !takeActive && window.releasedCapture")
+            assert state("window.captureDisposition") == ('takeErase' if keep else 'recordCancel')
             if keep:
                 assert state("mix.tracks.length===3 && mix.tracks[2].out===.1")
                 state("historyMove(true)")

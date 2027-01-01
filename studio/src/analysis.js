@@ -131,6 +131,14 @@
     };
   }
 
+  // Packed PCM supports direct sample access. Resolve the format once per
+  // channel so sparse waveform reads never have to expand an entire song.
+  function channelReader(buffer, ch) {
+    if (buffer.channelReader) return buffer.channelReader(ch);
+    const samples = buffer.getChannelData(ch);
+    return i => samples[i];
+  }
+
   function bands(buffer, fromSeconds = 0, toSeconds = buffer.duration) {
     check(buffer);
     const clamp = n => Math.max(0, Math.min(buffer.length, Math.round(n * sampleRate)));
@@ -138,12 +146,12 @@
     if (!(to > from)) return {bass:-120, mid:-120, treble:-120};
     let bass = 0, mid = 0, treble = 0;
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-      const samples = buffer.getChannelData(ch);
+      const read = channelReader(buffer, ch);
       const filter = bassFilter();
       let q1 = 0, q2 = 0;
       // Drain both filters into zeros, without reading beyond the selected region.
       for (let i = from; i < to + 1440; i++) {
-        const l = filter.next(i < to ? samples[i] : 0);
+        const l = filter.next(i < to ? read(i) : 0);
         bass += l * l;
         if (filter.rest === 0 && Math.abs(q1) + Math.abs(q2) < 1e-30) {
           q1 = q2 = 0;
@@ -363,5 +371,5 @@
     return null;
   }
 
-  window.KFMeter = Object.freeze({loudness, stream, bands, bassFilter, mastering, masteringAsync});
+  window.KFMeter = Object.freeze({channelReader, loudness, stream, bands, bassFilter, mastering, masteringAsync});
 })();

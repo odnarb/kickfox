@@ -17,6 +17,7 @@ public:
     explicit EngineBridge(bool test) : testMode(test) {}
     static constexpr UINT audioUploaded = WM_APP + 95;
     void connect(ICoreWebView2Environment* env, ICoreWebView2* view, HWND);
+    void setTakeFolder(const juce::File& folder) { output.setTakeFolder(folder); }
     void finishUpload(int id);
     void reset();
     void dispatch(const juce::var&);

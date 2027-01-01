@@ -185,11 +185,11 @@ function spectrum(track){
   const N=4096,bins=new Float64Array(N/2),real=new Float64Array(N),imag=new Float64Array(N)
   const first=Math.round(track.in*b.sampleRate),last=Math.round(track.out*b.sampleRate)
   for(let ch=0;ch<b.numberOfChannels;ch++){
-    const src=b.getChannelData(ch)
+    const read=KFMeter.channelReader(b,ch)
     for(let s=0;s<12;s++){
       const pos=first+Math.floor(Math.max(0,last-first-N)*s/11)
       for(let i=0;i<N;i++){
-        real[i]=(pos+i<last?(src[pos+i]||0):0)*(.5-.5*Math.cos(2*Math.PI*i/N));imag[i]=0
+        real[i]=(pos+i<last?(read(pos+i)||0):0)*(.5-.5*Math.cos(2*Math.PI*i/N));imag[i]=0
       }
       for(let j=0,i=1;i<N;i++){
         let bit=N>>1

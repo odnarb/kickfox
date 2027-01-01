@@ -34,14 +34,14 @@ function waveform(el,t,leftSec,rightSec){
   // Draw actual per-channel peaks and RMS under the same linear fade envelope
   // as the engine. The join remains legible even with both fades selected.
   for(let ch=0;ch<count;ch++){
-    const samples=buf.getChannelData(ch),mid=bar*(ch+.5)
+    const read=KFMeter.channelReader(buf,ch),mid=bar*(ch+.5)
     ctx.globalAlpha=.26;ctx.fillRect(0,mid,w,1)
     for(let x=0;x<w;x++){
-      const a=Math.max(0,Math.floor((start+x*perPixel)*rate)),b=Math.min(samples.length,Math.max(a+1,Math.round((start+(x+1)*perPixel)*rate)))
+      const a=Math.max(0,Math.floor((start+x*perPixel)*rate)),b=Math.min(buf.length,Math.max(a+1,Math.round((start+(x+1)*perPixel)*rate)))
       // Bound redraw cost on long songs. Metering uses the full audio path.
       const stride=Math.max(1,Math.ceil((b-a)/256))
       let peak=0,sum=0
-      for(let j=a;j<b;j+=stride){const v=samples[j];peak=Math.max(peak,Math.abs(v));sum+=v*v}
+      for(let j=a;j<b;j+=stride){const v=read(j);peak=Math.max(peak,Math.abs(v));sum+=v*v}
       const secs=leftSec+(x+.5)*perPixel
       const gain=Math.min(1,t.fadeIn?(secs-t.start)/t.fadeIn:1,t.fadeOut?(end(t)-secs)/t.fadeOut:1)
       const outer=Math.min(1,peak*1.65)*bar*.48*gain
@@ -153,7 +153,7 @@ function drawOverview(){
   for(const t of m.tracks){
     const buf=engine.buffers.get(t.media)
     if(!buf)continue
-    const channels=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i))
+    const channels=Array.from({length:buf.numberOfChannels},(_,i)=>KFMeter.channelReader(buf,i))
     const l=Math.floor(t.start/d*w),r=Math.ceil(end(t)/d*w)
     ctx.fillStyle=trackColor(t);ctx.globalAlpha=(t.mute||solo&&!t.solo) ? .2 : .94
     // Bound overview sampling independently of project duration. These are
@@ -163,7 +163,7 @@ function drawOverview(){
       const b=Math.ceil((t.in+(i+1-l)/(r-l)*span(t))*buf.sampleRate)
       const stride=Math.max(1,Math.ceil((b-a)/80))
       let v=0
-      for(const channel of channels)for(let j=a;j<b;j+=stride)v=Math.max(v,Math.abs(channel[j]||0))
+      for(const read of channels)for(let j=a;j<b;j+=stride)v=Math.max(v,Math.abs(read(j)||0))
       const height=Math.max(1,Math.min(h,h*v*1.6))
       ctx.fillRect(i,(h-height)/2,1,height)
     }

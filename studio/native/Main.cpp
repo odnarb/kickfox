@@ -95,6 +95,8 @@ public:
             profile = File(takeString(folder)).getChildFile("Kickfox/Studio/WebView2");
         }
         require(profile.createDirectory().wasOk(), "Cannot create Studio's local browser profile.");
+        engine.setTakeFolder(profile.getParentDirectory().getChildFile(
+            smoke ? "Kickfox-test-recovery" : "Recordings"));
         SetTimer(window, 1, 33, nullptr);
         if (smoke) SetTimer(window, 2, 60000, nullptr);
         auto ready = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
@@ -373,6 +375,7 @@ private:
         const auto flags=String("Object.defineProperty(window,'kickfoxNative',{value:true});")+
             "Object.defineProperty(window,'kickfoxDiskRender',{value:true});"+
             "Object.defineProperty(window,'kickfoxDiskPlayback',{value:true});"+
+            "Object.defineProperty(window,'kickfoxRecovery',{value:true});"+
             (helperUnavailable?"Object.defineProperty(window,'kickfoxHelperUnavailable',{value:true});":"")+
             (!smoke&&url.startsWith("http:")&&!url.startsWith("http://127.0.0.1:47637/")?
                 "Object.defineProperty(window,'kickfoxTemporaryDraft',{value:true});":"")+

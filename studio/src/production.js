@@ -120,8 +120,8 @@ function sequenceDialog(){
         const raw=media.get(t.media).buffer
         let sum=0,n=0
         for(let c=0;c<raw.numberOfChannels;c++){
-          const ch=raw.getChannelData(c)
-          for(let j=Math.round(t.in*48000);j<Math.round(t.out*48000);j+=17){sum+=ch[j]**2;n++}
+          const read=KFMeter.channelReader(raw,c)
+          for(let j=Math.round(t.in*48000);j<Math.round(t.out*48000);j+=17){sum+=read(j)**2;n++}
         }
         return {id:i+1,seconds:rnd(span(t)),level:rnd(db(Math.sqrt(sum/n))+t.gain)}
       })
@@ -158,7 +158,7 @@ function selectedPCM(t){
   const src=media.get(t.media).buffer
   const first=Math.round(t.in*48000),last=Math.round(t.out*48000)
   const b=new AudioBuffer({numberOfChannels:2,length:last-first,sampleRate:48000})
-  for(let c=0;c<2;c++)b.copyToChannel(src.getChannelData(c%src.numberOfChannels).subarray(first,last),c)
+  for(let c=0;c<2;c++)src.copyFromChannel(b.getChannelData(c),c%src.numberOfChannels,first)
   return b
 }
 async function audioJob(job,kind,options,source){
@@ -193,7 +193,7 @@ function stemDialog(info){
         const name=choices.find(c=>c[0]===chosen[j])[1]
         job.report('Reading '+name+'…')
         const raw=extractStem(pcm,chosen.length,j,source.length)
-        const buffer=await engine.decode(raw)
+        const buffer=await engine.decodeSource(raw)
         files.push({name,raw,buffer})
       }
       if(job.live())stageAudio(track,files,source,true)
@@ -244,7 +244,7 @@ function effectsDialog(info){
     $('#processGo').onclick=()=>processing('Rendering effect',async job=>{
       const source=selectedPCM(track)
       const res=await audioJob(job,'effect',{key,index,values},source)
-      const raw=await res.arrayBuffer(),buffer=await engine.decode(raw)
+      const raw=await res.arrayBuffer(),buffer=await engine.decodeSource(raw)
       if(buffer.length!==source.length)throw Error('The effect changed the clip length.')
       if(job.live())stageAudio(track,[{name:data.effects[index],raw,buffer}],source,false)
     })

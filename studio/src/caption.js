@@ -14,7 +14,7 @@ function transitionPair(){
 }
 
 window.kickfoxCloseState=()=>{
-  if(saveTimer!=null||exportJob||takeActive)return 2
+  if(saveTimer!=null||savingProject||exportJob||takeActive)return 2
   return dirty||proposal||incoming||chatPending||dialog.open||chatDraft?1:0
 }
 const moreMenu=$('#moreMenu')

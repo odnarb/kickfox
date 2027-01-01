@@ -49,13 +49,22 @@
         Object.assign(reply,{asio:!!m.asio,inputs:['Test'],outputs:[],buffer:0,input:'Test'})
         break
       case 'configureAudio':break
-      case 'recordCancel':window.releasedCapture=true;break
-      case 'recordStart':window.lastCapture=m;window.releasedCapture=false;break
+      case 'recordCancel':
+        window.releasedCapture=true;window.captureDisposition=m.op;break
+      case 'takeRelease':case 'takeErase':
+        if(!m.takeId||m.takeId!==window.captureId)throw Error('Wrong take')
+        window.releasedCapture=true;window.captureDisposition=m.op;break
+      case 'takeList':reply.takes=[];break
+      case 'recordStart':
+        window.lastCapture=m;window.releasedCapture=false;window.captureDisposition=''
+        if(window.kickfoxRecovery)reply.takeId=window.captureId=crypto.randomUUID().replaceAll('-','')
+        break
       case 'recordStatus':Object.assign(reply,{frames:4800,levels:[.25,.5],interrupted:!!window.inputWarning});break
       case 'recordStop':
         Object.assign(reply,{frames:4800,channels:window.lastCapture.armed.length,warning:window.inputWarning})
         break
       case 'recordRead':{
+        if(m.takeId!==window.captureId)throw Error('Wrong take')
         if(window.releasedCapture||m.frames>48000||m.offset+m.frames>4800)throw Error('Invalid recording block')
         const data=new Float32Array(m.frames).fill(m.channel?-.5:.25)
         Object.assign(reply,{frames:m.frames,channels:1})

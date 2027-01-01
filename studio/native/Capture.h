@@ -1,5 +1,6 @@
 #pragma once
 #include "Transport.h"
+#include <functional>
 #include <thread>
 
 namespace kf {
@@ -15,7 +16,7 @@ public:
         virtual bool append(const float*, int count) noexcept = 0;
         virtual bool read(int offset, float*, int count) = 0;
     };
-    using OpenChannel = std::unique_ptr<Channel> (*)();
+    using OpenChannel = std::function<std::unique_ptr<Channel>()>;
     static std::unique_ptr<Channel> temporaryChannel();
 
     Capture(int inputs, int capacity, OpenChannel open = temporaryChannel);

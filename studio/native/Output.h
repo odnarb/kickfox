@@ -1,5 +1,5 @@
 #pragma once
-#include "Capture.h"
+#include "TakeStore.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 
 namespace kf {
@@ -18,7 +18,8 @@ public:
     void close();
     bool failed() const { return interrupted.load() && !capture; }
     void command(const juce::var&, juce::DynamicObject&, bool test);
-    void readRecording(int channel, int offset, float* target, int count);
+    void setTakeFolder(const juce::File& folder) { takes.setRoot(folder); persistent = true; }
+    void readRecording(int channel, int offset, float* target, int count, const juce::String& takeId = {});
 private:
     void start(const juce::BigInteger& inputs);
     void stopDevice();
@@ -32,6 +33,8 @@ private:
     std::atomic<bool> interrupted {false};
     Transport& transport;
     Capture::OpenChannel openChannel;
+    TakeStore takes;
+    bool persistent = false;
     bool asio = false;
     int buffer = 0;
     juce::String input;
